@@ -1,0 +1,10 @@
+[package]
+name = "penguimde-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dirs = "7.0.0"
+ron = "0.12.3"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.1"

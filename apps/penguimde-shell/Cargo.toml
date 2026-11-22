@@ -1,0 +1,28 @@
+[package]
+name = "penguimde-shell"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "penguimde"
+path = "src/main.rs"
+
+[dependencies]
+ahash = "0.8.12"
+chrono = "0.4.45"
+clap = { version = "4.6.9", features = ["derive"] }
+compact_str = { version = "0.10.0", features = ["serde"] }
+dirs = "7.0.0"
+iced = { version = "0.14.0", default-features = false, features = ["wgpu-bare", "crisp", "wayland", "image", "svg", "tokio"] }
+iced_layershell = { version = "0.19.1", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+libpulse-binding = "2.30.1"
+mimalloc = "0.1.52"
+nucleo-matcher = "0.3.1"
+penguimde-core = { version = "0.1.0", path = "../../crates/penguimde-core" }
+penguimde-ui = { version = "0.1.0", path = "../../crates/penguimde-ui" }
+resvg = { version = "0.45.1", default-features = false, features = ["raster-images"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["macros", "net", "process", "io-util", "sync", "time"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }

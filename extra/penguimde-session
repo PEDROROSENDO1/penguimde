@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# PenguinDE Session Launcher
+# Inicia as variáveis de ambiente Wayland e executa o compositor pila (rpila)
+# ==============================================================================
+set -e
+
+# Exporta variáveis de ambiente de desktop e Wayland
+export XDG_CURRENT_DESKTOP="PenguinDE"
+export XDG_SESSION_DESKTOP="PenguinDE"
+export XDG_SESSION_TYPE="wayland"
+
+# Toolkit backends recomendados para Wayland nativo
+export GDK_BACKEND="wayland,x11,*"
+export QT_QPA_PLATFORM="wayland;xcb"
+export SDL_VIDEODRIVER="wayland"
+export CLUTTER_BACKEND="wayland"
+export MOZ_ENABLE_WAYLAND=1
+export ELECTRON_OZONE_PLATFORM_HINT="auto"
+
+# Garante que XDG_RUNTIME_DIR exista e tenha permissões corretas
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    export XDG_RUNTIME_DIR="/tmp/run-user-$(id -u)"
+    mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+fi
+
+# Localiza o binário do compositor (pila ou rpila)
+COMPOSITOR_BIN=""
+if command -v pila >/dev/null 2>&1; then
+    COMPOSITOR_BIN="pila"
+elif command -v rpila >/dev/null 2>&1; then
+    COMPOSITOR_BIN="rpila"
+else
+    echo "[ERRO] Compositor 'pila' não encontrado no PATH." >&2
+    echo "Instale o rpila/pila antes de iniciar a sessão do PenguinDE." >&2
+    exit 1
+fi
+
+# Se o autostart do pila não estiver configurado para o penguimde,
+# lançamos o penguimde em background assim que o socket do compositor responder
+(
+    # Aguarda o socket Wayland estar disponível (até 5 segundos)
+    for _ in $(seq 1 50); do
+        if [ -n "${WAYLAND_DISPLAY:-}" ] || ls "${XDG_RUNTIME_DIR:-/tmp}"/wayland-* >/dev/null 2>&1; then
+            break
+        fi
+        sleep 0.1
+    done
+
+    # Inicia o shell penguimde caso ainda não esteja em execução
+    if ! pgrep -x "penguimde" >/dev/null 2>&1; then
+        sleep 0.3
+        exec penguimde
+    fi
+) &
+
+# Inicia o compositor Wayland (bloqueante)
+exec "$COMPOSITOR_BIN" "$@"

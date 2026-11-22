@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=PenguinDE
+Comment=Ambiente Desktop PenguinDE sobre o compositor rpila
+Exec=penguimde-session
+Type=Application
+DesktopNames=PenguinDE
+Keywords=wayland;compositor;desktop;pila;rpila;

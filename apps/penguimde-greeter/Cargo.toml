@@ -1,0 +1,15 @@
+[package]
+name = "penguimde-greeter"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "penguimde-greeter"
+path = "src/main.rs"
+
+[dependencies]
+chrono = "0.4.45"
+iced = { version = "0.14.0", default-features = false, features = ["wgpu-bare", "crisp", "wayland", "thread-pool", "svg"] }
+mimalloc = "0.1.52"
+penguimde-core = { version = "0.1.0", path = "../../crates/penguimde-core" }
+penguimde-ui = { version = "0.1.0", path = "../../crates/penguimde-ui" }

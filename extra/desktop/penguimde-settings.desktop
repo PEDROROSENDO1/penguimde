@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Configurações
+Comment=Configurações do sistema e aparência do PenguinDE
+Exec=penguimde-settings
+Icon=preferences-system
+Terminal=false
+Type=Application
+Categories=Settings;DesktopSettings;
+Keywords=settings;theme;appearance;desktop;

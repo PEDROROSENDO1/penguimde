@@ -1,0 +1,9 @@
+[package]
+name = "penguimde-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+iced = { version = "0.14.0", default-features = false, features = ["wgpu-bare", "crisp", "wayland", "image", "svg", "advanced"] }
+penguimde-core = { version = "0.1.0", path = "../penguimde-core" }
+wgpu = { version = "27.0.1", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
