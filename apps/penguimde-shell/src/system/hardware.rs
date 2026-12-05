@@ -74,10 +74,47 @@ pub struct BatteryInfo {
     pub ac_online: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioDevice {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PulseAudioState {
+    pub volume_pct: u32,
+    pub muted: bool,
+    pub mic_volume_pct: u32,
+    pub mic_muted: bool,
+    pub audio_outputs: Vec<AudioDevice>,
+    pub audio_inputs: Vec<AudioDevice>,
+}
+
+impl Default for PulseAudioState {
+    fn default() -> Self {
+        Self {
+            volume_pct: 50,
+            muted: false,
+            mic_volume_pct: 70,
+            mic_muted: false,
+            audio_outputs: Vec::new(),
+            audio_inputs: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct HardwareStatus {
     pub volume_pct: u32,
     pub muted: bool,
+    pub mic_volume_pct: u32,
+    pub mic_muted: bool,
+    pub audio_outputs: Vec<AudioDevice>,
+    pub audio_inputs: Vec<AudioDevice>,
+    pub is_notebook: bool,
+    pub has_backlight: bool,
     pub brightness_pct: u32,
     pub battery_pct: Option<u32>,
     pub battery_charging: bool,
@@ -98,9 +135,17 @@ pub struct HardwareStatus {
 
 impl Default for HardwareStatus {
     fn default() -> Self {
+        let is_notebook = detect_is_notebook();
+        let has_backlight = is_notebook && backlight_device().is_some();
         Self {
             volume_pct: 50,
             muted: false,
+            mic_volume_pct: 70,
+            mic_muted: false,
+            audio_outputs: Vec::new(),
+            audio_inputs: Vec::new(),
+            is_notebook,
+            has_backlight,
             brightness_pct: 80,
             battery_pct: None,
             battery_charging: false,
@@ -243,6 +288,7 @@ impl HardwareStatus {
             media_playing,
             media_title,
             media_artist,
+            ..Self::default()
         }
     }
 
@@ -755,6 +801,52 @@ pub fn set_brightness_delta(delta: i32) {
     let current = read_brightness() as i32;
     let next = (current + delta).clamp(5, 100) as u32;
     set_brightness_pct(next);
+}
+
+/// Define o volume do microfone (0–100) via wpctl.
+pub fn set_mic_volume_pct(pct: u32) {
+    let pct = pct.min(100);
+    let _ = Command::new("wpctl")
+        .args(["set-volume", "@DEFAULT_SOURCE@", &format!("{}%", pct)])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Silencia/dessilencia o microfone via wpctl.
+pub fn toggle_mic_mute() {
+    let _ = Command::new("wpctl")
+        .args(["set-mute", "@DEFAULT_SOURCE@", "toggle"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Ativa ou desativa o Night Light (tela laranja) via wlsunset.
+/// intensity: 0–100 (100 = mais quente ~3000K, 0 = neutro ~6500K)
+pub fn set_night_light(enabled: bool, intensity: u32) {
+    if enabled {
+        // Mapeia intensidade: 0 → 6500K (neutro), 100 → 3000K (máximo quente)
+        let temp = 6500u32.saturating_sub((intensity.min(100) * 35) as u32).max(3000);
+        // Encerra instância anterior se houver
+        let _ = Command::new("pkill")
+            .args(["-x", "wlsunset"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        // Inicia wlsunset com temperatura fixa (latitude fictícia para modo manual)
+        let _ = Command::new("wlsunset")
+            .args(["-T", &temp.to_string(), "-t", &temp.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    } else {
+        let _ = Command::new("pkill")
+            .args(["-x", "wlsunset"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 #[inline]
@@ -1325,6 +1417,20 @@ fn backlight_type_priority(btype: &str) -> u8 {
         "firmware" => 1,
         _ => 0,
     }
+}
+
+/// Detecta se o hardware é um notebook lendo o chassis_type do DMI.
+/// Chassis types notebook: 8=Portable, 9=Laptop, 10=Notebook, 11=SubNotebook,
+/// 14=SubNotebook, 30=Tablet, 31=Convertible, 32=Detachable.
+pub fn detect_is_notebook() -> bool {
+    let mut buf = [0u8; 8];
+    let chassis = read_stack_str(
+        Path::new("/sys/class/dmi/id/chassis_type"),
+        &mut buf,
+    )
+    .and_then(|s| s.trim().parse::<u8>().ok())
+    .unwrap_or(0);
+    matches!(chassis, 8 | 9 | 10 | 11 | 14 | 30 | 31 | 32)
 }
 
 fn backlight_device() -> Option<&'static BacklightDeviceInfo> {

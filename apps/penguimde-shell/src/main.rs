@@ -184,6 +184,9 @@ struct ShellState {
     last_app_window: Option<wm::WindowInfo>,
     active_app_profile: ui::top_bar::AppProfile,
     active_app_name: Arc<str>,
+    // Night Light
+    night_light_enabled: bool,
+    night_light_intensity: u32,
 }
 
 const DOCK_HOTSPOT_HEIGHT: u32 = 8;
@@ -414,6 +417,8 @@ impl ShellState {
             last_app_window,
             active_app_profile,
             active_app_name,
+            night_light_enabled: config.night_light.enabled,
+            night_light_intensity: config.night_light.intensity,
         };
 
         (state, Task::batch([spawn_dock, bg_hw_poll]))
@@ -1097,6 +1102,16 @@ impl ShellState {
                 }
                 IpcCommand::ReloadTheme | IpcCommand::ReloadConfig => {
                     self.reload_config_and_theme()
+                }
+                IpcCommand::ToggleNightLight => {
+                    self.night_light_enabled = !self.night_light_enabled;
+                    hardware::set_night_light(self.night_light_enabled, self.night_light_intensity);
+                    Task::none()
+                }
+                IpcCommand::SetNightLight(enabled) => {
+                    self.night_light_enabled = enabled;
+                    hardware::set_night_light(enabled, self.night_light_intensity);
+                    Task::none()
                 }
                 IpcCommand::Quit => {
                     let _ = std::fs::remove_file(socket_path());

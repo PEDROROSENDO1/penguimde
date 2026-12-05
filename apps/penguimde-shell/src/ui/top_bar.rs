@@ -158,7 +158,7 @@ pub fn view(
         Message::OpenGlobalMenu(GlobalMenuKind::Calendar),
     );
 
-    // 3. RIGHT: Media Pill -> Volume -> Brightness -> Battery -> Control Center
+    // 3. RIGHT: Media Pill -> Battery -> Control Center (Volume and Brightness live exclusively in Control Center)
     let mut right = row![].spacing(4).align_y(Alignment::Center);
 
     if hw.media_available && !hw.media_title.is_empty() {
@@ -186,40 +186,6 @@ pub fn view(
             Message::MediaAction("play-pause"),
         ));
     }
-
-    let vol_icon = crate::ui::volume_icon(hw);
-    let vol_str = if hw.muted {
-        "Mudo".to_string()
-    } else {
-        format!("{}%", hw.volume_pct)
-    };
-    right = right.push(bar_element_pill(
-        row![
-            icon(vol_icon, 13.0),
-            text(vol_str)
-                .size(12.0)
-                .font(ui_font(&tokens))
-                .color(MAC_TEXT_PRIMARY),
-        ]
-        .spacing(5)
-        .align_y(Alignment::Center),
-        active_menu == Some(GlobalMenuKind::Volume),
-        Message::OpenGlobalMenu(GlobalMenuKind::Volume),
-    ));
-
-    right = right.push(bar_element_pill(
-        row![
-            icon(icons::sun(), 13.0),
-            text(format!("{}%", hw.brightness_pct))
-                .size(12.0)
-                .font(ui_font(&tokens))
-                .color(MAC_TEXT_PRIMARY),
-        ]
-        .spacing(5)
-        .align_y(Alignment::Center),
-        active_menu == Some(GlobalMenuKind::Brightness),
-        Message::OpenGlobalMenu(GlobalMenuKind::Brightness),
-    ));
 
     if let Some(bat) = hw.battery_pct {
         let (bat_ic, text_color) = if hw.battery_charging {

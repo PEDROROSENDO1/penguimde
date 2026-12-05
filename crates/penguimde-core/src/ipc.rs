@@ -16,6 +16,8 @@ pub enum IpcCommand {
     ReloadTheme,
     ReloadConfig,
     Quit,
+    ToggleNightLight,
+    SetNightLight(bool),
 }
 
 pub fn socket_path() -> PathBuf {
@@ -75,6 +77,15 @@ pub fn encode_command<'a>(cmd: &IpcCommand, buf: &'a mut [u8; 5]) -> &'a [u8] {
             buf[0] = 10;
             &buf[..1]
         }
+        IpcCommand::ToggleNightLight => {
+            buf[0] = 11;
+            &buf[..1]
+        }
+        IpcCommand::SetNightLight(enabled) => {
+            buf[0] = 12;
+            buf[1] = if enabled { 1 } else { 0 };
+            &buf[..2]
+        }
     }
 }
 
@@ -100,6 +111,8 @@ pub fn decode_command_bytes(bytes: &[u8]) -> Option<IpcCommand> {
         8 if bytes.len() == 1 => Some(IpcCommand::ReloadTheme),
         9 if bytes.len() == 1 => Some(IpcCommand::ReloadConfig),
         10 if bytes.len() == 1 => Some(IpcCommand::Quit),
+        11 if bytes.len() == 1 => Some(IpcCommand::ToggleNightLight),
+        12 if bytes.len() == 2 => Some(IpcCommand::SetNightLight(bytes[1] != 0)),
         _ => None,
     }
 }
