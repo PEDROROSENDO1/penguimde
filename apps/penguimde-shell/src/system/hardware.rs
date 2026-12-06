@@ -83,29 +83,6 @@ pub struct AudioDevice {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct PulseAudioState {
-    pub volume_pct: u32,
-    pub muted: bool,
-    pub mic_volume_pct: u32,
-    pub mic_muted: bool,
-    pub audio_outputs: Vec<AudioDevice>,
-    pub audio_inputs: Vec<AudioDevice>,
-}
-
-impl Default for PulseAudioState {
-    fn default() -> Self {
-        Self {
-            volume_pct: 50,
-            muted: false,
-            mic_volume_pct: 70,
-            mic_muted: false,
-            audio_outputs: Vec::new(),
-            audio_inputs: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub struct HardwareStatus {
     pub volume_pct: u32,
     pub muted: bool,
@@ -302,141 +279,144 @@ impl HardwareStatus {
 /// and zero-allocation `/proc` + `/sys` sampling (0 subprocesses in steady state).
 pub fn subscribe_hardware() -> Subscription<HardwareStatus> {
     Subscription::run(|| {
-        iced::stream::channel(16, |mut output: futures_mpsc::Sender<HardwareStatus>| async move {
-            let mut status = HardwareStatus::poll_in_process();
+        iced::stream::channel(
+            16,
+            |mut output: futures_mpsc::Sender<HardwareStatus>| async move {
+                let mut status = HardwareStatus::poll_in_process();
 
-            // 1. Spawn event-driven PulseAudio / PipeWire-Pulse volume listener
-            let (vol_tx, mut vol_rx) = watch::channel((status.volume_pct, status.muted));
-            spawn_pulse_listener(vol_tx);
+                // 1. Spawn event-driven PulseAudio / PipeWire-Pulse volume listener
+                let (vol_tx, mut vol_rx) = watch::channel((status.volume_pct, status.muted));
+                spawn_pulse_listener(vol_tx);
 
-            // 2. Connect to D-Bus session (MPRIS) and system (NetworkManager + PowerProfiles)
-            let session_conn = Connection::session().await.ok();
-            let system_conn = Connection::system().await.ok();
+                // 2. Connect to D-Bus session (MPRIS) and system (NetworkManager + PowerProfiles)
+                let session_conn = Connection::session().await.ok();
+                let system_conn = Connection::system().await.ok();
 
-            // Initial async D-Bus queries
-            if let Some(ref conn) = session_conn {
-                let (avail, playing, title, artist) = query_mpris_dbus(conn).await;
-                status.media_available = avail;
-                status.media_playing = playing;
-                status.media_title = title;
-                status.media_artist = artist;
-            }
-            if let Some(ref conn) = system_conn {
-                let (we, ws) = query_wifi_dbus(conn).await;
-                status.wifi_enabled = we;
-                status.wifi_ssid = ws;
-                if let Some(pp) = query_power_profile_dbus(conn).await {
-                    status.power_profile = pp;
+                // Initial async D-Bus queries
+                if let Some(ref conn) = session_conn {
+                    let (avail, playing, title, artist) = query_mpris_dbus(conn).await;
+                    status.media_available = avail;
+                    status.media_playing = playing;
+                    status.media_title = title;
+                    status.media_artist = artist;
                 }
-            }
-
-            let _ = output.send(status.clone()).await;
-            let mut last_sent = status.clone();
-
-            // Subscribe to D-Bus signals (MPRIS PropertiesChanged + NameOwnerChanged, NM PropertiesChanged)
-            let mut mpris_stream = match session_conn {
-                Some(ref conn) => {
-                    let rule = MatchRule::builder()
-                        .msg_type(MessageType::Signal)
-                        .interface("org.freedesktop.DBus.Properties")
-                        .ok()
-                        .and_then(|b| b.member("PropertiesChanged").ok())
-                        .map(|b| b.build());
-                    if let Some(r) = rule {
-                        let _ = conn
-                            .call_method(
-                                Some("org.freedesktop.DBus"),
-                                "/org/freedesktop/DBus",
-                                Some("org.freedesktop.DBus"),
-                                "AddMatch",
-                                &(r.to_string(),),
-                            )
-                            .await;
+                if let Some(ref conn) = system_conn {
+                    let (we, ws) = query_wifi_dbus(conn).await;
+                    status.wifi_enabled = we;
+                    status.wifi_ssid = ws;
+                    if let Some(pp) = query_power_profile_dbus(conn).await {
+                        status.power_profile = pp;
                     }
-                    Some(MessageStream::from(conn))
                 }
-                None => None,
-            };
 
-            let mut sys_stream = match system_conn {
-                Some(ref conn) => {
-                    let rule = MatchRule::builder()
-                        .msg_type(MessageType::Signal)
-                        .sender("org.freedesktop.NetworkManager")
-                        .ok()
-                        .and_then(|b| b.interface("org.freedesktop.DBus.Properties").ok())
-                        .and_then(|b| b.member("PropertiesChanged").ok())
-                        .map(|b| b.build());
-                    if let Some(r) = rule {
-                        let _ = conn
-                            .call_method(
-                                Some("org.freedesktop.DBus"),
-                                "/org/freedesktop/DBus",
-                                Some("org.freedesktop.DBus"),
-                                "AddMatch",
-                                &(r.to_string(),),
-                            )
-                            .await;
-                    }
-                    Some(MessageStream::from(conn))
-                }
-                None => None,
-            };
+                let _ = output.send(status.clone()).await;
+                let mut last_sent = status.clone();
 
-            let mut sysfs_tick = tokio::time::interval(Duration::from_secs(5));
-            sysfs_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                // Subscribe to D-Bus signals (MPRIS PropertiesChanged + NameOwnerChanged, NM PropertiesChanged)
+                let mut mpris_stream = match session_conn {
+                    Some(ref conn) => {
+                        let rule = MatchRule::builder()
+                            .msg_type(MessageType::Signal)
+                            .interface("org.freedesktop.DBus.Properties")
+                            .ok()
+                            .and_then(|b| b.member("PropertiesChanged").ok())
+                            .map(|b| b.build());
+                        if let Some(r) = rule {
+                            let _ = conn
+                                .call_method(
+                                    Some("org.freedesktop.DBus"),
+                                    "/org/freedesktop/DBus",
+                                    Some("org.freedesktop.DBus"),
+                                    "AddMatch",
+                                    &(r.to_string(),),
+                                )
+                                .await;
+                        }
+                        Some(MessageStream::from(conn))
+                    }
+                    None => None,
+                };
 
-            loop {
-                tokio::select! {
-                    _ = sysfs_tick.tick() => {
-                        status.refresh_in_process();
+                let mut sys_stream = match system_conn {
+                    Some(ref conn) => {
+                        let rule = MatchRule::builder()
+                            .msg_type(MessageType::Signal)
+                            .sender("org.freedesktop.NetworkManager")
+                            .ok()
+                            .and_then(|b| b.interface("org.freedesktop.DBus.Properties").ok())
+                            .and_then(|b| b.member("PropertiesChanged").ok())
+                            .map(|b| b.build());
+                        if let Some(r) = rule {
+                            let _ = conn
+                                .call_method(
+                                    Some("org.freedesktop.DBus"),
+                                    "/org/freedesktop/DBus",
+                                    Some("org.freedesktop.DBus"),
+                                    "AddMatch",
+                                    &(r.to_string(),),
+                                )
+                                .await;
+                        }
+                        Some(MessageStream::from(conn))
                     }
-                    res = vol_rx.changed() => {
-                        if res.is_ok() {
-                            let (v, m) = *vol_rx.borrow_and_update();
-                            status.volume_pct = v;
-                            status.muted = m;
+                    None => None,
+                };
+
+                let mut sysfs_tick = tokio::time::interval(Duration::from_secs(5));
+                sysfs_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+                loop {
+                    tokio::select! {
+                        _ = sysfs_tick.tick() => {
+                            status.refresh_in_process();
                         }
-                    }
-                    Some(Ok(_msg)) = async {
-                        match mpris_stream.as_mut() {
-                            Some(s) => s.next().await,
-                            None => std::future::pending().await,
+                        res = vol_rx.changed() => {
+                            if res.is_ok() {
+                                let (v, m) = *vol_rx.borrow_and_update();
+                                status.volume_pct = v;
+                                status.muted = m;
+                            }
                         }
-                    } => {
-                        if let Some(ref conn) = session_conn {
-                            let (avail, playing, title, artist) = query_mpris_dbus(conn).await;
-                            status.media_available = avail;
-                            status.media_playing = playing;
-                            status.media_title = title;
-                            status.media_artist = artist;
+                        Some(Ok(_msg)) = async {
+                            match mpris_stream.as_mut() {
+                                Some(s) => s.next().await,
+                                None => std::future::pending().await,
+                            }
+                        } => {
+                            if let Some(ref conn) = session_conn {
+                                let (avail, playing, title, artist) = query_mpris_dbus(conn).await;
+                                status.media_available = avail;
+                                status.media_playing = playing;
+                                status.media_title = title;
+                                status.media_artist = artist;
+                            }
                         }
-                    }
-                    Some(Ok(_msg)) = async {
-                        match sys_stream.as_mut() {
-                            Some(s) => s.next().await,
-                            None => std::future::pending().await,
-                        }
-                    } => {
-                        if let Some(ref conn) = system_conn {
-                            let (we, ws) = query_wifi_dbus(conn).await;
-                            status.wifi_enabled = we;
-                            status.wifi_ssid = ws;
-                            if let Some(pp) = query_power_profile_dbus(conn).await {
-                                status.power_profile = pp;
+                        Some(Ok(_msg)) = async {
+                            match sys_stream.as_mut() {
+                                Some(s) => s.next().await,
+                                None => std::future::pending().await,
+                            }
+                        } => {
+                            if let Some(ref conn) = system_conn {
+                                let (we, ws) = query_wifi_dbus(conn).await;
+                                status.wifi_enabled = we;
+                                status.wifi_ssid = ws;
+                                if let Some(pp) = query_power_profile_dbus(conn).await {
+                                    status.power_profile = pp;
+                                }
                             }
                         }
                     }
-                }
 
-                if status != last_sent {
-                    last_sent = status.clone();
-                    if output.send(status.clone()).await.is_err() {
-                        break;
+                    if status != last_sent {
+                        last_sent = status.clone();
+                        if output.send(status.clone()).await.is_err() {
+                            break;
+                        }
                     }
                 }
-            }
-        })
+            },
+        )
     })
 }
 
@@ -483,8 +463,8 @@ fn spawn_pulse_listener(tx: watch::Sender<(u32, bool)>) {
                                 move |res| {
                                     if let ListResult::Item(sink) = res {
                                         let avg = sink.volume.avg().0 as f64;
-                                        let pct = ((avg / Volume::NORMAL.0 as f64) * 100.0)
-                                            .round() as u32;
+                                        let pct = ((avg / Volume::NORMAL.0 as f64) * 100.0).round()
+                                            as u32;
                                         let _ = tx_sink.send((pct, sink.mute));
                                     }
                                 },
@@ -497,20 +477,22 @@ fn spawn_pulse_listener(tx: watch::Sender<(u32, bool)>) {
             query_default_sink();
 
             let q_cb = query_default_sink.clone();
-            ctx_rc.borrow_mut().set_subscribe_callback(Some(Box::new(
-                move |facility, op, _| {
+            ctx_rc
+                .borrow_mut()
+                .set_subscribe_callback(Some(Box::new(move |facility, op, _| {
                     if matches!(
                         (facility, op),
-                        (Some(Facility::Sink | Facility::Server), Some(Operation::Changed | Operation::New))
+                        (
+                            Some(Facility::Sink | Facility::Server),
+                            Some(Operation::Changed | Operation::New)
+                        )
                     ) {
                         q_cb();
                     }
-                },
-            )));
-            ctx_rc.borrow_mut().subscribe(
-                InterestMaskSet::SINK | InterestMaskSet::SERVER,
-                |_| {},
-            );
+                })));
+            ctx_rc
+                .borrow_mut()
+                .subscribe(InterestMaskSet::SINK | InterestMaskSet::SERVER, |_| {});
 
             loop {
                 match mainloop.iterate(true) {
@@ -544,7 +526,10 @@ async fn query_mpris_dbus(conn: &Connection) -> (bool, bool, String, String) {
     };
 
     let mut fallback: Option<(bool, bool, String, String)> = None;
-    for bus_name in names.into_iter().filter(|n| n.starts_with("org.mpris.MediaPlayer2.")) {
+    for bus_name in names
+        .into_iter()
+        .filter(|n| n.starts_with("org.mpris.MediaPlayer2."))
+    {
         let Ok(props_msg) = conn
             .call_method(
                 Some(bus_name.as_str()),
@@ -576,7 +561,10 @@ async fn query_mpris_dbus(conn: &Connection) -> (bool, bool, String, String) {
         if let Some(meta_val) = props.get("Metadata")
             && let Ok(meta) = HashMap::<String, OwnedValue>::try_from(meta_val.clone())
         {
-            if let Some(t) = meta.get("xesam:title").and_then(|v| <&str>::try_from(v).ok()) {
+            if let Some(t) = meta
+                .get("xesam:title")
+                .and_then(|v| <&str>::try_from(v).ok())
+            {
                 title = t.trim().to_string();
             }
             if let Some(a_val) = meta.get("xesam:artist")
@@ -734,7 +722,10 @@ pub fn set_volume_delta(delta: i32) {
     } else {
         format!("{}%-", delta.abs())
     };
-    spawn_detached("wpctl", &["set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", &arg]);
+    spawn_detached(
+        "wpctl",
+        &["set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", &arg],
+    );
 }
 
 pub fn toggle_mute() {
@@ -804,6 +795,7 @@ pub fn set_brightness_delta(delta: i32) {
 }
 
 /// Define o volume do microfone (0–100) via wpctl.
+#[allow(dead_code)]
 pub fn set_mic_volume_pct(pct: u32) {
     let pct = pct.min(100);
     let _ = Command::new("wpctl")
@@ -814,6 +806,7 @@ pub fn set_mic_volume_pct(pct: u32) {
 }
 
 /// Silencia/dessilencia o microfone via wpctl.
+#[allow(dead_code)]
 pub fn toggle_mic_mute() {
     let _ = Command::new("wpctl")
         .args(["set-mute", "@DEFAULT_SOURCE@", "toggle"])
@@ -827,7 +820,9 @@ pub fn toggle_mic_mute() {
 pub fn set_night_light(enabled: bool, intensity: u32) {
     if enabled {
         // Mapeia intensidade: 0 → 6500K (neutro), 100 → 3000K (máximo quente)
-        let temp = 6500u32.saturating_sub((intensity.min(100) * 35) as u32).max(3000);
+        let temp = 6500u32
+            .saturating_sub((intensity.min(100) * 35) as u32)
+            .max(3000);
         // Encerra instância anterior se houver
         let _ = Command::new("pkill")
             .args(["-x", "wlsunset"])
@@ -881,7 +876,9 @@ async fn apply_brightness_async(pct: u32, cached_conn: &mut Option<Connection>) 
             return;
         }
     }
-    tokio::task::spawn_blocking(move || apply_brightness_fallback_sync(pct)).await.ok();
+    tokio::task::spawn_blocking(move || apply_brightness_fallback_sync(pct))
+        .await
+        .ok();
 }
 
 async fn call_logind_set_brightness(
@@ -1268,7 +1265,9 @@ pub async fn connect_bluetooth_async(mac: String) -> BluetoothActionResult {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
-        let out = Command::new("bluetoothctl").args(["connect", &mac]).output();
+        let out = Command::new("bluetoothctl")
+            .args(["connect", &mac])
+            .output();
 
         let (ok, err_detail) = match out {
             Ok(o) => {
@@ -1424,12 +1423,9 @@ fn backlight_type_priority(btype: &str) -> u8 {
 /// 14=SubNotebook, 30=Tablet, 31=Convertible, 32=Detachable.
 pub fn detect_is_notebook() -> bool {
     let mut buf = [0u8; 8];
-    let chassis = read_stack_str(
-        Path::new("/sys/class/dmi/id/chassis_type"),
-        &mut buf,
-    )
-    .and_then(|s| s.trim().parse::<u8>().ok())
-    .unwrap_or(0);
+    let chassis = read_stack_str(Path::new("/sys/class/dmi/id/chassis_type"), &mut buf)
+        .and_then(|s| s.trim().parse::<u8>().ok())
+        .unwrap_or(0);
     matches!(chassis, 8 | 9 | 10 | 11 | 14 | 30 | 31 | 32)
 }
 
@@ -1537,7 +1533,8 @@ pub fn read_battery_detailed() -> (Option<u32>, bool, Option<BatteryInfo>) {
 
     let dir = &sys.bat_dir;
     let cap = read_sysfs_u64(&dir.join("capacity")).map(|c| c.min(100) as u32);
-    let raw_status = read_sysfs_string(&dir.join("status")).unwrap_or_else(|| "Unknown".to_string());
+    let raw_status =
+        read_sysfs_string(&dir.join("status")).unwrap_or_else(|| "Unknown".to_string());
     let charging = raw_status.eq_ignore_ascii_case("Charging");
 
     let ac_online = sys
@@ -1658,7 +1655,10 @@ fn query_wifi_ssid() -> Option<String> {
     }
     let text = String::from_utf8_lossy(&out.stdout);
     for line in text.lines() {
-        if let Some(ssid) = line.strip_prefix("yes:").or_else(|| line.strip_prefix("sim:")) {
+        if let Some(ssid) = line
+            .strip_prefix("yes:")
+            .or_else(|| line.strip_prefix("sim:"))
+        {
             let trimmed = ssid.replace("\\:", ":").trim().to_string();
             if !trimmed.is_empty() {
                 return Some(trimmed);
@@ -2003,7 +2003,8 @@ fn read_bluetooth_rfkill() -> bool {
 
 fn read_power_profile_sysfs() -> Option<String> {
     let mut buf = [0u8; 64];
-    if let Some(profile) = read_stack_str(Path::new("/sys/firmware/acpi/platform_profile"), &mut buf)
+    if let Some(profile) =
+        read_stack_str(Path::new("/sys/firmware/acpi/platform_profile"), &mut buf)
     {
         let trimmed = profile.trim();
         if !trimmed.is_empty() {
@@ -2081,10 +2082,18 @@ fn read_ram_gb() -> (f32, f32) {
     let mut found = 0u8;
     for line in meminfo.lines() {
         if let Some(rest) = line.strip_prefix("MemTotal:") {
-            total_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            total_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
             found |= 1;
         } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
-            avail_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            avail_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
             found |= 2;
         }
         if found == 3 {

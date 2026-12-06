@@ -8,8 +8,8 @@ use penguimde_core::config::PenguinConfig;
 use penguimde_core::ipc::{IpcCommand, send_command};
 use penguimde_core::theme::{FontPreset, ThemeTokens};
 use penguimde_ui::components::{
-    accent_button, confirm_modal, divider, glass_card, pill_badge, section_header,
-    secondary_button, sidebar_nav_button, sidebar_panel,
+    accent_button, confirm_modal, divider, glass_card, pill_badge, secondary_button,
+    section_header, sidebar_nav_button, sidebar_panel,
 };
 use penguimde_ui::fonts::{BUNDLED_FONTS, bold_font, font_for, ui_font};
 use penguimde_ui::icons::{self, icon};
@@ -521,10 +521,12 @@ impl SettingsApp {
                                 .size(13.0)
                                 .font(bold_font(tokens))
                                 .color(MAC_TEXT_PRIMARY),
-                            text("Desativar economiza ciclos de CPU acordando a cada 5s em vez de 1s")
-                                .size(11.5)
-                                .font(ui_font(tokens))
-                                .color(MAC_TEXT_MUTED),
+                            text(
+                                "Desativar economiza ciclos de CPU acordando a cada 5s em vez de 1s"
+                            )
+                            .size(11.5)
+                            .font(ui_font(tokens))
+                            .color(MAC_TEXT_MUTED),
                         ]
                         .spacing(2),
                         Space::new().width(Length::Fill),

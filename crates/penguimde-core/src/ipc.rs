@@ -7,9 +7,7 @@ use std::path::PathBuf;
 pub enum IpcCommand {
     ToggleLauncher,
     CloseOverlays,
-    OpenOverview,
     ToggleControlCenter,
-    ToggleOverview,
     VolumeDelta(i32),
     MuteToggle,
     BrightnessDelta(i32),
@@ -39,16 +37,8 @@ pub fn encode_command<'a>(cmd: &IpcCommand, buf: &'a mut [u8; 5]) -> &'a [u8] {
             buf[0] = 1;
             &buf[..1]
         }
-        IpcCommand::OpenOverview => {
-            buf[0] = 2;
-            &buf[..1]
-        }
         IpcCommand::ToggleControlCenter => {
             buf[0] = 3;
-            &buf[..1]
-        }
-        IpcCommand::ToggleOverview => {
-            buf[0] = 4;
             &buf[..1]
         }
         IpcCommand::VolumeDelta(d) => {
@@ -96,9 +86,7 @@ pub fn decode_command_bytes(bytes: &[u8]) -> Option<IpcCommand> {
     match tag {
         0 if bytes.len() == 1 => Some(IpcCommand::ToggleLauncher),
         1 if bytes.len() == 1 => Some(IpcCommand::CloseOverlays),
-        2 if bytes.len() == 1 => Some(IpcCommand::OpenOverview),
         3 if bytes.len() == 1 => Some(IpcCommand::ToggleControlCenter),
-        4 if bytes.len() == 1 => Some(IpcCommand::ToggleOverview),
         5 if bytes.len() == 5 => {
             let val = i32::from_le_bytes(bytes[1..5].try_into().ok()?);
             Some(IpcCommand::VolumeDelta(val))

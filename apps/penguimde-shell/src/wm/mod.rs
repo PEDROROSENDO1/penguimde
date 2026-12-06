@@ -310,46 +310,49 @@ async fn query_snapshot_async() -> WmSnapshot {
 /// Event-driven async subscription to `pila msg --json subscribe` (0% CPU when idle).
 pub fn subscribe_pila() -> Subscription<WmSnapshot> {
     Subscription::run(|| {
-        iced::stream::channel(16, |mut output: futures_mpsc::Sender<WmSnapshot>| async move {
-            let mut last_snap = query_snapshot_async().await;
-            if output.send(last_snap.clone()).await.is_err() {
-                return;
-            }
-            let mut line = String::with_capacity(256);
-            loop {
-                if let Ok(mut child) = tokio::process::Command::new("pila")
-                    .args(["msg", "--json", "subscribe"])
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
-                {
-                    if let Some(stdout) = child.stdout.take() {
-                        let mut reader = TokioBufReader::new(stdout);
-                        loop {
-                            line.clear();
-                            match reader.read_line(&mut line).await {
-                                Ok(0) | Err(_) => break,
-                                Ok(_) if !line.trim().is_empty() => {
-                                    // Coalesce rapid bursts
-                                    tokio::time::sleep(Duration::from_millis(16)).await;
-                                    let snap = query_snapshot_async().await;
-                                    if snap != last_snap {
-                                        last_snap = snap.clone();
-                                        if output.send(snap).await.is_err() {
-                                            let _ = child.kill().await;
-                                            return;
+        iced::stream::channel(
+            16,
+            |mut output: futures_mpsc::Sender<WmSnapshot>| async move {
+                let mut last_snap = query_snapshot_async().await;
+                if output.send(last_snap.clone()).await.is_err() {
+                    return;
+                }
+                let mut line = String::with_capacity(256);
+                loop {
+                    if let Ok(mut child) = tokio::process::Command::new("pila")
+                        .args(["msg", "--json", "subscribe"])
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::null())
+                        .spawn()
+                    {
+                        if let Some(stdout) = child.stdout.take() {
+                            let mut reader = TokioBufReader::new(stdout);
+                            loop {
+                                line.clear();
+                                match reader.read_line(&mut line).await {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(_) if !line.trim().is_empty() => {
+                                        // Coalesce rapid bursts
+                                        tokio::time::sleep(Duration::from_millis(16)).await;
+                                        let snap = query_snapshot_async().await;
+                                        if snap != last_snap {
+                                            last_snap = snap.clone();
+                                            if output.send(snap).await.is_err() {
+                                                let _ = child.kill().await;
+                                                return;
+                                            }
                                         }
                                     }
+                                    Ok(_) => {}
                                 }
-                                Ok(_) => {}
                             }
                         }
+                        let _ = child.wait().await;
                     }
-                    let _ = child.wait().await;
+                    tokio::time::sleep(Duration::from_millis(1000)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(1000)).await;
-            }
-        })
+            },
+        )
     })
 }
 
@@ -526,7 +529,10 @@ mod tests {
 
         let p1 = plan_dynamic_workspaces(&[win("a", 1)], 1, true);
         assert_eq!(
-            p1.workspaces.iter().map(|w| (w.index, w.windows)).collect::<Vec<_>>(),
+            p1.workspaces
+                .iter()
+                .map(|w| (w.index, w.windows))
+                .collect::<Vec<_>>(),
             vec![(1, 1), (2, 0)]
         );
 
@@ -536,7 +542,10 @@ mod tests {
             true,
         );
         assert_eq!(
-            p4.workspaces.iter().map(|w| (w.index, w.windows)).collect::<Vec<_>>(),
+            p4.workspaces
+                .iter()
+                .map(|w| (w.index, w.windows))
+                .collect::<Vec<_>>(),
             vec![(1, 1), (2, 1), (3, 1), (4, 1), (5, 0)]
         );
     }
@@ -547,10 +556,7 @@ mod tests {
         let plan = plan_dynamic_workspaces(&windows, 3, true);
         assert_eq!(
             plan.compact_moves,
-            vec![
-                (CompactString::from("c"), 2),
-                (CompactString::from("d"), 3),
-            ]
+            vec![(CompactString::from("c"), 2), (CompactString::from("d"), 3),]
         );
         assert_eq!(
             plan.workspaces

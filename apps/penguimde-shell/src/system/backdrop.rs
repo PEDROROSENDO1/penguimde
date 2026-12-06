@@ -86,9 +86,8 @@ pub fn detect_wallpaper_source(
 pub fn build_wallpaper_base(source: WallpaperSource, output: OutputBounds) -> WallpaperBase {
     let (cw, ch) = target_canvas_size(output);
     let rgba = match &source {
-        WallpaperSource::Image { path, .. } => {
-            load_and_cover_image(path, cw, ch).unwrap_or_else(|| render_ambient_rgb([31, 33, 38], cw, ch))
-        }
+        WallpaperSource::Image { path, .. } => load_and_cover_image(path, cw, ch)
+            .unwrap_or_else(|| render_ambient_rgb([31, 33, 38], cw, ch)),
         WallpaperSource::SolidRgb(rgb) => render_ambient_rgb(*rgb, cw, ch),
     };
     WallpaperBase {
@@ -148,8 +147,16 @@ pub fn compose_launchpad_backdrop(
 }
 
 fn target_canvas_size(output: OutputBounds) -> (u32, u32) {
-    let w = if output.width > 0 { output.width as u32 } else { 1920 };
-    let h = if output.height > 0 { output.height as u32 } else { 1080 };
+    let w = if output.width > 0 {
+        output.width as u32
+    } else {
+        1920
+    };
+    let h = if output.height > 0 {
+        output.height as u32
+    } else {
+        1080
+    };
     // Cap at 1920x1080 preserving aspect ratio so 4K+ monitors stay fast and lean.
     if w <= 1920 && h <= 1080 {
         (w.max(1), h.max(1))
@@ -390,7 +397,10 @@ fn parse_wallpaper_args(comm: &str, args: &[String]) -> Option<WallpaperSource> 
 }
 
 pub fn query_pila_background_rgb() -> Option<[u8; 3]> {
-    let out = Command::new("pila").args(["msg", "--json", "colors"]).output().ok()?;
+    let out = Command::new("pila")
+        .args(["msg", "--json", "colors"])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }

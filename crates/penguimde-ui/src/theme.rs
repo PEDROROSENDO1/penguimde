@@ -17,8 +17,7 @@ pub const MAC_SURFACE_PANEL: Color =
     Color::from_rgba(20.0 / 255.0, 20.0 / 255.0, 22.0 / 255.0, 0.92);
 
 /// Elevated Cards, Popovers & Modals: `#1C1C1E` (100% opaque, solid)
-pub const MAC_SURFACE_POPOVER: Color =
-    Color::from_rgb(28.0 / 255.0, 28.0 / 255.0, 30.0 / 255.0);
+pub const MAC_SURFACE_POPOVER: Color = Color::from_rgb(28.0 / 255.0, 28.0 / 255.0, 30.0 / 255.0);
 
 /// Solid Card / Inactive Workspace Surface: `#1C1C1E`
 pub const MAC_SURFACE_CARD: Color = Color::from_rgb(28.0 / 255.0, 28.0 / 255.0, 30.0 / 255.0);
@@ -49,8 +48,7 @@ pub const MAC_DOCK_ITEM_HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.08);
 pub const MAC_TEXT_PRIMARY: Color = Color::WHITE;
 
 /// Secondary Text: `#D1D1D6` (`rgb(209, 209, 214)`)
-pub const MAC_TEXT_SECONDARY: Color =
-    Color::from_rgb(209.0 / 255.0, 209.0 / 255.0, 214.0 / 255.0);
+pub const MAC_TEXT_SECONDARY: Color = Color::from_rgb(209.0 / 255.0, 209.0 / 255.0, 214.0 / 255.0);
 
 /// Modal Description / Light Gray Dot: `#AEAEB2` (`rgb(174, 174, 178)`)
 pub const MAC_TEXT_DESCRIPTION: Color =
@@ -71,7 +69,8 @@ pub const MAC_BLUE_PRESSED: Color = Color::from_rgb(0.0, 81.0 / 255.0, 168.0 / 2
 /// Apple Status Green (Battery Charging & Healthy State): `#34C759` (`rgb(52, 199, 89)`)
 pub const MAC_GREEN_NORMAL: Color = Color::from_rgb(52.0 / 255.0, 199.0 / 255.0, 89.0 / 255.0);
 /// Soft Green Background / Pill Tint: `rgba(52, 199, 89, 0.16)`
-pub const MAC_GREEN_SURFACE: Color = Color::from_rgba(52.0 / 255.0, 199.0 / 255.0, 89.0 / 255.0, 0.16);
+pub const MAC_GREEN_SURFACE: Color =
+    Color::from_rgba(52.0 / 255.0, 199.0 / 255.0, 89.0 / 255.0, 0.16);
 
 #[inline]
 pub fn rgb(c: [u8; 3]) -> Color {
@@ -236,6 +235,26 @@ pub fn dock_surface(_tokens: &ThemeTokens) -> container::Style {
     )
 }
 
+/// macOS 26 "Liquid Glass" dock pill surface.
+///
+/// The actual backdrop blur comes from the compositor (`ext-background-effect-v1`,
+/// enabled by the `penguimde-dock` layer rule), because a Wayland client cannot
+/// sample the windows behind its own layer surface. This surface only adds the
+/// thin translucent film, the bright hairline and the soft drop shadow.
+pub fn liquid_glass_surface(_tokens: &ThemeTokens) -> container::Style {
+    surface_style(
+        Color::from_rgba(20.0 / 255.0, 20.0 / 255.0, 24.0 / 255.0, 0.28),
+        Color::from_rgba(1.0, 1.0, 1.0, 0.14),
+        1.0,
+        26.0,
+        Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.50),
+            offset: Vector::new(0.0, 10.0),
+            blur_radius: 30.0,
+        },
+    )
+}
+
 /// Minimalist monochrome tooltip container above dock icons.
 pub fn tooltip_surface(_tokens: &ThemeTokens) -> container::Style {
     surface_style(
@@ -251,17 +270,18 @@ pub fn tooltip_surface(_tokens: &ThemeTokens) -> container::Style {
     )
 }
 
-/// Dock icon button style: clean transition with subtle background highlight
-/// (`rgba(255, 255, 255, 0.08)`) and `border::Radius(12.0)` on hover.
+/// Dock icon button style: a glassy hover/focus bubble
+/// (`rgba(255, 255, 255, 0.14)`, `border::Radius(14.0)`); icons themselves stay
+/// borderless at rest so they float on the liquid-glass pill.
 pub fn dock_item_button(_tokens: &ThemeTokens, status: button::Status) -> button::Style {
     let (bg, border_color) = match status {
         button::Status::Hovered => (
-            Some(Background::Color(MAC_DOCK_ITEM_HOVER)),
-            MAC_BORDER_HOVER,
+            Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.14))),
+            Color::from_rgba(1.0, 1.0, 1.0, 0.24),
         ),
         button::Status::Pressed => (
-            Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.14))),
-            MAC_BORDER_HOVER,
+            Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.20))),
+            Color::from_rgba(1.0, 1.0, 1.0, 0.26),
         ),
         _ => (None, Color::TRANSPARENT),
     };
@@ -272,7 +292,7 @@ pub fn dock_item_button(_tokens: &ThemeTokens, status: button::Status) -> button
         border: Border {
             color: border_color,
             width: if bg.is_some() { 1.0 } else { 0.0 },
-            radius: 12.0.into(),
+            radius: 14.0.into(),
         },
         snap: true,
         ..Default::default()
@@ -488,92 +508,5 @@ pub fn styled_slider(_tokens: &ThemeTokens, status: slider::Status) -> slider::S
             border_width: 1.0,
             border_color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
         },
-    }
-}
-
-/// Overview 16:9 workspace stage frame (crisp hairline border, subtle dark scrim, zero blur-costly SDF shadow).
-pub fn overview_stage_surface(is_drop_target: bool) -> container::Style {
-    let border_color = if is_drop_target {
-        MAC_BLUE_NORMAL
-    } else {
-        Color::from_rgba(1.0, 1.0, 1.0, 0.14)
-    };
-    container::Style {
-        background: Some(Background::Color(Color::from_rgba8(14, 15, 20, 0.72))),
-        border: Border {
-            color: border_color,
-            width: if is_drop_target { 2.5 } else { 1.0 },
-            radius: 18.0.into(),
-        },
-        shadow: Shadow::default(),
-        snap: true,
-        ..Default::default()
-    }
-}
-
-/// GNOME-style Overview app window preview frame with subtle app-tinted frosted glass and luminous focus/hover border.
-pub fn overview_window_surface(
-    tint_rgb: Color,
-    focused: bool,
-    hovered: bool,
-    ghost_dimmed: bool,
-) -> container::Style {
-    let alpha_mul = if ghost_dimmed { 0.28 } else { 1.0 };
-    let tint_mix = if hovered { 0.24 } else if focused { 0.18 } else { 0.12 };
-    let base_r = 22.0 / 255.0;
-    let base_g = 23.0 / 255.0;
-    let base_b = 28.0 / 255.0;
-    let bg = Color::from_rgba(
-        base_r + (tint_rgb.r - base_r) * tint_mix,
-        base_g + (tint_rgb.g - base_g) * tint_mix,
-        base_b + (tint_rgb.b - base_b) * tint_mix,
-        0.90 * alpha_mul,
-    );
-    let (border_color, border_w) = if hovered {
-        (Color::from_rgba(1.0, 1.0, 1.0, 0.72 * alpha_mul), 1.75)
-    } else if focused {
-        (Color::from_rgba(1.0, 1.0, 1.0, 0.38 * alpha_mul), 1.5)
-    } else {
-        (Color::from_rgba(1.0, 1.0, 1.0, 0.13 * alpha_mul), 1.0)
-    };
-    container::Style {
-        background: Some(Background::Color(bg)),
-        text_color: Some(with_alpha(MAC_TEXT_PRIMARY, alpha_mul)),
-        border: Border {
-            color: border_color,
-            width: border_w,
-            radius: 14.0.into(),
-        },
-        shadow: Shadow::default(),
-        snap: true,
-    }
-}
-
-/// Minimalist circular hover close button for Overview window previews.
-pub fn overview_close_button(status: button::Status) -> button::Style {
-    let (bg, border_c) = match status {
-        button::Status::Hovered => (
-            Color::from_rgba8(224, 72, 66, 0.96),
-            Color::from_rgba(1.0, 1.0, 1.0, 0.35),
-        ),
-        button::Status::Pressed => (
-            Color::from_rgba8(192, 54, 48, 0.98),
-            Color::from_rgba(1.0, 1.0, 1.0, 0.45),
-        ),
-        _ => (
-            Color::from_rgba8(34, 34, 38, 0.92),
-            Color::from_rgba(1.0, 1.0, 1.0, 0.22),
-        ),
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: MAC_TEXT_PRIMARY,
-        border: Border {
-            color: border_c,
-            width: 1.0,
-            radius: 999.0.into(),
-        },
-        snap: true,
-        ..Default::default()
     }
 }

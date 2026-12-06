@@ -29,26 +29,24 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncReadExt;
-use tokio::net::UnixListener as TokioUnixListener;
 use system::apps::AppIndexer;
 use system::hardware::{self, HardwareStatus};
-use ui::{
-    DockContextTarget, LauncherContextTarget, Message, PowerAction, SurfaceRole,
-};
+use tokio::io::AsyncReadExt;
+use tokio::net::UnixListener as TokioUnixListener;
+use ui::{DockContextTarget, LauncherContextTarget, Message, PowerAction, SurfaceRole};
 use wm::WmSnapshot;
 
 #[derive(Parser, Debug)]
-#[command(name = "penguimde", version, about = "Shell desktop do PenguinDE sobre o compositor rpila")]
+#[command(
+    name = "penguimde",
+    version,
+    about = "Shell desktop do PenguinDE sobre o compositor rpila"
+)]
 struct Cli {
     #[arg(long, short = 'l')]
     toggle_launcher: bool,
     #[arg(long)]
     close_launcher: bool,
-    #[arg(long, short = 'o')]
-    toggle_overview: bool,
-    #[arg(long)]
-    open_overview: bool,
     #[arg(long, short = 'c')]
     toggle_control_center: bool,
     #[arg(long)]
@@ -75,10 +73,6 @@ impl Cli {
             Some(IpcCommand::ToggleLauncher)
         } else if self.close_launcher {
             Some(IpcCommand::CloseOverlays)
-        } else if self.open_overview {
-            Some(IpcCommand::OpenOverview)
-        } else if self.toggle_overview {
-            Some(IpcCommand::ToggleOverview)
         } else if self.toggle_control_center {
             Some(IpcCommand::ToggleControlCenter)
         } else if self.volume_up {
@@ -111,7 +105,6 @@ struct ShellState {
     top_bar_id: Option<IcedId>,
     top_bar_rev: u64,
     dock_rev: u64,
-    overview_rev: u64,
     surfaces: HashMap<IcedId, SurfaceRole>,
     closing_surfaces: Vec<IcedId>,
     dock_id: Option<IcedId>,
@@ -144,7 +137,6 @@ struct ShellState {
     launcher_scroll_accum: f32,
     launcher_scroll_at: Option<Instant>,
     launchpad_backdrop: Option<penguimde_ui::BackdropFrame>,
-    launchpad_capture_pending: bool,
     launchpad_capture_gen: u64,
     launchpad_raise_dock_pending: bool,
     wallpaper_base: Arc<system::backdrop::WallpaperBase>,
@@ -152,12 +144,6 @@ struct ShellState {
     wallpaper_output: wm::OutputBounds,
     pila_bg_rgb: [u8; 3],
     launchpad_blur_pyramid: ui::launcher::LaunchpadBlurPyramid,
-    overview_ws: usize,
-    overview_ws_anim: SpringValue,
-    overview_hovered_win: Option<String>,
-    overview_drag: Option<ui::overview::OverviewDragState>,
-    overview_scroll_accum: f32,
-    overview_scroll_at: Option<Instant>,
     ws_compact_cooldown_until: Option<Instant>,
     last_pila_ws: usize,
     cc_power_confirm: Option<PowerAction>,
@@ -180,6 +166,7 @@ struct ShellState {
     super_tap_pending: bool,
     dock_ctx_target: Option<DockContextTarget>,
     launcher_ctx_target: Option<LauncherContextTarget>,
+    launcher_drag: Option<ui::launcher::LauncherDragState>,
     clock_text: Arc<str>,
     last_app_window: Option<wm::WindowInfo>,
     active_app_profile: ui::top_bar::AppProfile,
@@ -192,7 +179,7 @@ struct ShellState {
 const DOCK_HOTSPOT_HEIGHT: u32 = 8;
 static ANIM_DRIVER_WINDOW: std::sync::Mutex<Option<IcedId>> = std::sync::Mutex::new(None);
 static ANIM_RAW_ACTIVE: AtomicBool = AtomicBool::new(false);
-static OVERVIEW_DRAG_RAW_ACTIVE: AtomicBool = AtomicBool::new(false);
+static LAUNCHER_DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn is_shell_app(app_id: &str) -> bool {
     app_id.eq_ignore_ascii_case("penguimde")
@@ -234,9 +221,7 @@ fn should_hide_dock_for(
     let dock_y0 = dock_y1 - dock_visual_h;
 
     wm.windows.iter().any(|w| {
-        if w.minimized
-            || (w.workspace != active_ws && w.workspace != 0)
-            || is_shell_app(&w.app_id)
+        if w.minimized || (w.workspace != active_ws && w.workspace != 0) || is_shell_app(&w.app_id)
         {
             return false;
         }
@@ -272,18 +257,23 @@ impl ShellState {
             let wm = h_wm.join().unwrap_or_default();
             (apps, wm)
         });
-        let raw_active_ws = wm.workspaces.iter().find(|w| w.active).map(|w| w.index).unwrap_or(1);
+        let raw_active_ws = wm
+            .workspaces
+            .iter()
+            .find(|w| w.active)
+            .map(|w| w.index)
+            .unwrap_or(1);
         let init_plan = wm::plan_dynamic_workspaces(&wm.windows, raw_active_ws, false);
         wm.workspaces = init_plan.workspaces;
         let launcher_matches = apps.search("");
         penguimde_ui::trim_heap();
         let hw = HardwareStatus::poll_in_process();
-        let active_ws = wm.workspaces.iter().find(|w| w.active).map(|w| w.index).unwrap_or(1);
-        let active_ws_pos = wm
+        let active_ws = wm
             .workspaces
             .iter()
-            .position(|w| w.index == active_ws)
-            .unwrap_or(0) as f32;
+            .find(|w| w.active)
+            .map(|w| w.index)
+            .unwrap_or(1);
 
         let dock_id = IcedId::unique();
         let dock_width = ui::dock::desired_width(&config, &wm);
@@ -334,6 +324,8 @@ impl ShellState {
         } else {
             0.0
         };
+        let night_light_enabled = config.night_light.enabled;
+        let night_light_intensity = config.night_light.intensity;
         let state = Self {
             config: Arc::new(config),
             tokens: Arc::new(tokens),
@@ -344,7 +336,6 @@ impl ShellState {
             top_bar_id: None,
             top_bar_rev: 1,
             dock_rev: 1,
-            overview_rev: 1,
             surfaces,
             closing_surfaces: Vec::with_capacity(8),
             dock_id: Some(dock_id),
@@ -377,7 +368,6 @@ impl ShellState {
             launcher_scroll_accum: 0.0,
             launcher_scroll_at: None,
             launchpad_backdrop: None,
-            launchpad_capture_pending: false,
             launchpad_capture_gen: 0,
             launchpad_raise_dock_pending: false,
             wallpaper_base,
@@ -385,12 +375,6 @@ impl ShellState {
             wallpaper_output,
             pila_bg_rgb,
             launchpad_blur_pyramid,
-            overview_ws: active_ws,
-            overview_ws_anim: SpringValue::new(active_ws_pos, 320.0, 35.5),
-            overview_hovered_win: None,
-            overview_drag: None,
-            overview_scroll_accum: 0.0,
-            overview_scroll_at: None,
             ws_compact_cooldown_until: None,
             last_pila_ws: active_ws,
             cc_power_confirm: None,
@@ -413,12 +397,13 @@ impl ShellState {
             super_tap_pending: false,
             dock_ctx_target: None,
             launcher_ctx_target: None,
+            launcher_drag: None,
             clock_text: Arc::from(clock_text),
             last_app_window,
             active_app_profile,
             active_app_name,
-            night_light_enabled: config.night_light.enabled,
-            night_light_intensity: config.night_light.intensity,
+            night_light_enabled,
+            night_light_intensity,
         };
 
         (state, Task::batch([spawn_dock, bg_hw_poll]))
@@ -435,7 +420,6 @@ impl ShellState {
             || self.launcher_hover_anim.is_active()
             || self.launcher_hover_prev_anim.is_active()
             || self.launcher_ctx_anim.is_active()
-            || self.overview_ws_anim.is_active()
             || self.cpu_anim.is_active()
             || self.ram_anim.is_active()
     }
@@ -457,15 +441,12 @@ impl ShellState {
         self.super_tap_pending = false;
         self.dock_ctx_target = None;
         self.launcher_ctx_target = None;
+        self.launcher_drag = None;
         self.launcher_hover_idx = None;
         self.launcher_hover_prev = None;
         self.launcher_hover_anim.snap_to(0.0);
         self.launcher_hover_prev_anim.snap_to(0.0);
         self.launcher_ctx_anim.snap_to(0.0);
-        self.overview_hovered_win = None;
-        self.overview_drag = None;
-        self.overview_scroll_accum = 0.0;
-        self.overview_scroll_at = None;
         self.overlay_closing = false;
         self.launchpad_closing_for_launch = false;
         self.overlay_awaiting_first_frame = false;
@@ -509,12 +490,13 @@ impl ShellState {
     }
 
     fn close_overlay_with_mode(&mut self, for_launch: bool) -> Task<Message> {
-        self.launchpad_capture_pending = false;
         self.launchpad_capture_gen = self.launchpad_capture_gen.wrapping_add(1);
         self.cc_power_confirm = None;
         self.super_tap_pending = false;
         self.launcher_ctx_target = None;
         self.launcher_ctx_anim.snap_to(0.0);
+        self.launcher_drag = None;
+        self.dock_rev = self.dock_rev.wrapping_add(1);
         if self.overlay_id.is_some() {
             if !self.overlay_closing {
                 self.overlay_closing = true;
@@ -558,30 +540,21 @@ impl ShellState {
             return self.close_overlay_task();
         }
         if role == SurfaceRole::Launchpad {
-            if self.launchpad_capture_pending {
-                if !force_open {
-                    self.launchpad_capture_pending = false;
-                    self.launchpad_capture_gen = self.launchpad_capture_gen.wrapping_add(1);
-                }
-                return Task::none();
-            }
-            let close_prev = self.close_overlay_immediately();
-            self.launchpad_capture_pending = true;
             self.launchpad_capture_gen = self.launchpad_capture_gen.wrapping_add(1);
             let generation = self.launchpad_capture_gen;
-            if let Some(bar_id) = self.top_bar_id {
-                let cap_task = iced::window::screenshot(bar_id).map(move |screenshot| {
+            let open_task = self.open_overlay_now(SurfaceRole::Launchpad);
+            let cap_task = if let Some(bar_id) = self.top_bar_id {
+                iced::window::screenshot(bar_id).map(move |screenshot| {
                     Message::LaunchpadTopBarCaptured {
                         generation,
                         screenshot,
                     }
-                });
-                return Task::batch([close_prev, cap_task]);
-            }
-            let cap_task = self.build_launchpad_backdrop_task(generation, None);
-            return Task::batch([close_prev, cap_task]);
+                })
+            } else {
+                self.build_launchpad_backdrop_task(generation, None)
+            };
+            return Task::batch([open_task, cap_task]);
         }
-        self.launchpad_capture_pending = false;
         self.launchpad_capture_gen = self.launchpad_capture_gen.wrapping_add(1);
         self.open_overlay_now(role)
     }
@@ -594,7 +567,6 @@ impl ShellState {
         self.overlay_role = Some(role);
         self.top_bar_rev = self.top_bar_rev.wrapping_add(1);
         self.dock_rev = self.dock_rev.wrapping_add(1);
-        self.overview_rev = self.overview_rev.wrapping_add(1);
         self.overlay_closing = false;
         self.launchpad_closing_for_launch = false;
         self.overlay_awaiting_first_frame = true;
@@ -602,11 +574,7 @@ impl ShellState {
             self.launchpad_anim.reset(0.0);
             self.launchpad_anim.open();
         } else {
-            self.overlay_anim = if role == SurfaceRole::Overview {
-                Tween::new(0.11, 0.08)
-            } else {
-                Tween::new(0.14, 0.10)
-            };
+            self.overlay_anim = Tween::new(0.14, 0.10);
             self.overlay_anim.reset(0.0);
             self.overlay_anim.open();
         }
@@ -628,9 +596,12 @@ impl ShellState {
                 self.launcher_scroll_accum = 0.0;
                 self.launcher_scroll_at = None;
                 self.launchpad_raise_dock_pending = self.dock_id.is_some();
+                // Top, not Overlay: the dock is promoted to Overlay while the Launchpad is open,
+                // and a higher layer is the only way to stack it above a fullscreen Launchpad
+                // (surfaces in the same layer keep their creation order).
                 let lp_settings = fullscreen_overlay_settings(
                     "penguimde-launchpad",
-                    Layer::Overlay,
+                    Layer::Top,
                     KeyboardInteractivity::Exclusive,
                 );
                 let focus_task = operation::focus(ui::launcher::SEARCH_INPUT_ID);
@@ -638,36 +609,6 @@ impl ShellState {
                 // Launchpad's first frame maps so the dock reliably stacks on top of Launchpad.
                 let dock_sync = self.sync_dock_size();
                 (lp_settings, Task::batch([focus_task, dock_sync]))
-            }
-            SurfaceRole::Overview => {
-                self.overview_ws = self
-                    .wm
-                    .workspaces
-                    .iter()
-                    .find(|w| w.active)
-                    .map(|w| w.index)
-                    .unwrap_or(1);
-                self.sync_dynamic_workspaces(true, None, true);
-                let ws_pos = self
-                    .wm
-                    .workspaces
-                    .iter()
-                    .position(|w| w.index == self.overview_ws)
-                    .unwrap_or(0) as f32;
-                self.overview_ws_anim.snap_to(ws_pos);
-                self.overview_hovered_win = None;
-                self.overview_drag = None;
-                self.overview_scroll_accum = 0.0;
-                self.overview_scroll_at = None;
-                self.overview_rev = self.overview_rev.wrapping_add(1);
-                (
-                    fullscreen_overlay_settings(
-                        "penguimde-overview",
-                        Layer::Top,
-                        KeyboardInteractivity::OnDemand,
-                    ),
-                    Task::none(),
-                )
             }
             SurfaceRole::ControlCenter => (
                 fullscreen_overlay_settings(
@@ -762,29 +703,23 @@ impl ShellState {
     }
 
     fn set_app_pinned(&mut self, app_id: String, pinned: bool) -> Task<Message> {
-        let id_l = app_id.to_lowercase();
-        let cfg = Arc::make_mut(&mut self.config);
-        if cfg.dock.pinned_apps.is_empty() {
-            cfg.dock.pinned_apps = ui::dock::DEFAULT_PINNED
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect();
+        let key = app_id.trim().trim_end_matches(".desktop").to_string();
+        if key.is_empty() {
+            return Task::none();
         }
+        let same_key = |p: &str| {
+            p.trim()
+                .trim_end_matches(".desktop")
+                .eq_ignore_ascii_case(&key)
+        };
+        let cfg = Arc::make_mut(&mut self.config);
         if pinned {
-            if !id_l.is_empty()
-                && !cfg
-                    .dock
-                    .pinned_apps
-                    .iter()
-                    .any(|p| p.to_lowercase() == id_l)
-            {
-                cfg.dock.pinned_apps.push(app_id);
+            if !cfg.dock.pinned_apps.iter().any(|p| same_key(p)) {
+                cfg.dock.pinned_apps.push(key);
                 let _ = cfg.save();
             }
-        } else {
-            cfg.dock
-                .pinned_apps
-                .retain(|p| p.to_lowercase() != id_l);
+        } else if cfg.dock.pinned_apps.iter().any(|p| same_key(p)) {
+            cfg.dock.pinned_apps.retain(|p| !same_key(p));
             let _ = cfg.save();
         }
         self.dock_rev = self.dock_rev.wrapping_add(1);
@@ -805,15 +740,16 @@ impl ShellState {
             ui::launcher::build_launchpad_blur_pyramid(cfg.desktop.wallpaper_path.as_deref());
         self.pila_bg_rgb = system::backdrop::query_pila_background_rgb().unwrap_or([31, 33, 38]);
         let wp_source = system::backdrop::detect_wallpaper_source(&cfg, None, self.pila_bg_rgb);
-        self.wallpaper_base =
-            Arc::new(system::backdrop::build_wallpaper_base(wp_source, self.wm.output));
+        self.wallpaper_base = Arc::new(system::backdrop::build_wallpaper_base(
+            wp_source,
+            self.wm.output,
+        ));
         self.wallpaper_handle = system::backdrop::wallpaper_thumb_handle(&self.wallpaper_base);
         self.wallpaper_output = self.wm.output;
         self.config = Arc::new(cfg);
         self.tokens = Arc::new(tokens);
         self.top_bar_rev = self.top_bar_rev.wrapping_add(1);
         self.dock_rev = self.dock_rev.wrapping_add(1);
-        self.overview_rev = self.overview_rev.wrapping_add(1);
         self.sync_dock_size()
     }
 
@@ -844,42 +780,15 @@ impl ShellState {
                         self.active_app_name = Arc::from("PenguinDE");
                     }
                 }
-                if let Some(ref hovered) = self.overview_hovered_win
-                    && !snap.windows.iter().any(|w| w.id == hovered.as_str())
-                {
-                    self.overview_hovered_win = None;
-                }
                 self.wm = Arc::new(snap);
                 if let Some(active_idx) = raw_active
                     && active_idx != self.last_pila_ws
                 {
                     self.last_pila_ws = active_idx;
-                    self.overview_ws = active_idx;
                 }
-                self.sync_dynamic_workspaces(
-                    self.overlay_role == Some(SurfaceRole::Overview),
-                    None,
-                    true,
-                );
-                let target_pos = self
-                    .wm
-                    .workspaces
-                    .iter()
-                    .position(|w| w.index == self.overview_ws)
-                    .unwrap_or(0) as f32;
-                if self.overlay_role == Some(SurfaceRole::Overview) {
-                    if (self.overview_ws_anim.target - target_pos).abs() > 0.01 {
-                        self.overview_ws_anim.set_target(target_pos);
-                        self.stamp_anim_tick();
-                    }
-                } else {
-                    self.overview_ws_anim.snap_to(target_pos);
-                }
+                self.sync_dynamic_workspaces(false, None, true);
                 self.top_bar_rev = self.top_bar_rev.wrapping_add(1);
                 self.dock_rev = self.dock_rev.wrapping_add(1);
-                if self.overlay_role == Some(SurfaceRole::Overview) {
-                    self.overview_rev = self.overview_rev.wrapping_add(1);
-                }
                 self.prune_dock_launching(new_window_opened);
                 self.sync_dock_size()
             }
@@ -949,7 +858,6 @@ impl ShellState {
                 self.launcher_hover_anim.step(dt);
                 self.launcher_hover_prev_anim.step(dt);
                 self.launcher_ctx_anim.step(dt);
-                self.overview_ws_anim.step(dt);
                 self.cpu_anim.step(dt);
                 self.ram_anim.step(dt);
 
@@ -1074,8 +982,6 @@ impl ShellState {
             Message::IpcReceived(cmd) => match cmd {
                 IpcCommand::ToggleLauncher => self.open_overlay(SurfaceRole::Launchpad, false),
                 IpcCommand::CloseOverlays => self.close_overlay_task(),
-                IpcCommand::OpenOverview => self.open_overlay(SurfaceRole::Overview, true),
-                IpcCommand::ToggleOverview => self.open_overlay(SurfaceRole::Overview, false),
                 IpcCommand::ToggleControlCenter => {
                     self.open_overlay(SurfaceRole::ControlCenter, false)
                 }
@@ -1120,9 +1026,6 @@ impl ShellState {
             },
             Message::SwitchWorkspace(idx) => {
                 wm::switch_workspace(idx);
-                if self.overlay_role == Some(SurfaceRole::Overview) {
-                    return self.close_overlay_task();
-                }
                 Task::none()
             }
             Message::FocusWindow(id) => {
@@ -1226,7 +1129,9 @@ impl ShellState {
                 generation,
                 screenshot,
             } => {
-                if generation != self.launchpad_capture_gen || !self.launchpad_capture_pending {
+                if generation != self.launchpad_capture_gen
+                    || self.overlay_role != Some(SurfaceRole::Launchpad)
+                {
                     return Task::none();
                 }
                 self.build_launchpad_backdrop_task(generation, Some(screenshot))
@@ -1240,17 +1145,15 @@ impl ShellState {
                     self.wallpaper_handle = system::backdrop::wallpaper_thumb_handle(&wp);
                     self.wallpaper_base = wp;
                     self.wallpaper_output = self.wm.output;
+                    self.dock_rev = self.dock_rev.wrapping_add(1);
                 }
-                if generation != self.launchpad_capture_gen || !self.launchpad_capture_pending {
-                    return Task::none();
+                if generation == self.launchpad_capture_gen
+                    && self.overlay_role == Some(SurfaceRole::Launchpad)
+                {
+                    self.launchpad_backdrop = Some(backdrop);
                 }
-                self.launchpad_capture_pending = false;
-                let task = self.open_overlay_now(SurfaceRole::Launchpad);
-                self.launchpad_backdrop = Some(backdrop);
-                task
+                Task::none()
             }
-            Message::ToggleOverview => self.open_overlay(SurfaceRole::Overview, false),
-            Message::OpenOverview => self.open_overlay(SurfaceRole::Overview, true),
             Message::ToggleControlCenter => self.open_overlay(SurfaceRole::ControlCenter, false),
             Message::OpenGlobalMenu(kind) => {
                 self.open_overlay(SurfaceRole::GlobalMenu(kind), false)
@@ -1315,7 +1218,11 @@ impl ShellState {
                 }
                 let dy = match delta {
                     iced::mouse::ScrollDelta::Lines { x, y } => {
-                        if x.abs() > y.abs() { -x } else { -y }
+                        if x.abs() > y.abs() {
+                            -x
+                        } else {
+                            -y
+                        }
                     }
                     iced::mouse::ScrollDelta::Pixels { x, y } => {
                         let primary = if x.abs() > y.abs() { -x } else { -y };
@@ -1329,11 +1236,16 @@ impl ShellState {
                 }
                 self.launcher_scroll_accum += dy;
                 if self.launcher_scroll_accum.abs() >= 0.85 {
-                    let dir = if self.launcher_scroll_accum > 0.0 { 1isize } else { -1isize };
+                    let dir = if self.launcher_scroll_accum > 0.0 {
+                        1isize
+                    } else {
+                        -1isize
+                    };
                     self.launcher_scroll_accum = 0.0;
                     self.launcher_scroll_at = Some(Instant::now());
                     let next = (self.launcher_page as isize + dir)
-                        .clamp(0, total_pages.saturating_sub(1) as isize) as usize;
+                        .clamp(0, total_pages.saturating_sub(1) as isize)
+                        as usize;
                     if next != self.launcher_page {
                         return self.update(Message::LauncherPage(next));
                     }
@@ -1367,138 +1279,75 @@ impl ShellState {
                 }
                 Task::none()
             }
-            Message::OverviewSelectWorkspace(ws) => {
-                self.select_overview_workspace(ws);
+            Message::LauncherItemPress(app_idx) => {
+                if self.overlay_role == Some(SurfaceRole::Launchpad) {
+                    self.launcher_drag = Some(ui::launcher::LauncherDragState {
+                        app_idx,
+                        press_origin: None,
+                        cursor: None,
+                        is_dragging: false,
+                        over_dock: false,
+                    });
+                }
                 Task::none()
             }
-            Message::OverviewEnterWorkspace(ws) => {
-                wm::switch_workspace(ws);
-                self.close_overlay_task()
-            }
-            Message::OverviewScroll(delta) => {
-                if self.overlay_closing || self.wm.workspaces.len() <= 1 {
+            Message::LauncherDragCursor { window, position } => {
+                if self.overlay_role != Some(SurfaceRole::Launchpad) {
                     return Task::none();
                 }
-                let delta_axis = match delta {
-                    iced::mouse::ScrollDelta::Lines { x, y } => {
-                        if x.abs() > y.abs() { -x } else { -y }
-                    }
-                    iced::mouse::ScrollDelta::Pixels { x, y } => {
-                        let primary = if x.abs() > y.abs() { -x } else { -y };
-                        primary / 42.0
-                    }
+                let over_dock = if Some(window) == self.dock_id {
+                    true
+                } else if Some(window) == self.overlay_id {
+                    self.point_over_dock(position)
+                } else {
+                    false
                 };
-                if let Some(prev_at) = self.overview_scroll_at
-                    && prev_at.elapsed() < Duration::from_millis(180)
-                {
-                    return Task::none();
-                }
-                self.overview_scroll_accum += delta_axis;
-                if self.overview_scroll_accum.abs() >= 0.75 {
-                    let dir = if self.overview_scroll_accum > 0.0 { 1isize } else { -1isize };
-                    self.overview_scroll_accum = 0.0;
-                    self.overview_scroll_at = Some(Instant::now());
-                    let cur_pos = self
-                        .wm
-                        .workspaces
-                        .iter()
-                        .position(|w| w.index == self.overview_ws)
-                        .unwrap_or(0) as isize;
-                    let next_pos = (cur_pos + dir)
-                        .clamp(0, self.wm.workspaces.len().saturating_sub(1) as isize)
-                        as usize;
-                    if let Some(next_ws) = self.wm.workspaces.get(next_pos).map(|w| w.index) {
-                        self.select_overview_workspace(next_ws);
-                    }
-                }
-                Task::none()
-            }
-            Message::OverviewWinEnter(id) => {
-                if self.overview_hovered_win.as_deref() != Some(id.as_str()) {
-                    self.overview_hovered_win = Some(id);
-                    self.overview_rev = self.overview_rev.wrapping_add(1);
-                }
-                Task::none()
-            }
-            Message::OverviewWinExit(id) => {
-                if self.overview_hovered_win.as_deref() == Some(id.as_str()) {
-                    self.overview_hovered_win = None;
-                    self.overview_rev = self.overview_rev.wrapping_add(1);
-                }
-                Task::none()
-            }
-            Message::OverviewDragStart { id, source_ws } => {
-                self.overview_drag = Some(ui::overview::OverviewDragState {
-                    window_id: id,
-                    source_ws,
-                    press_origin: None,
-                    cursor: None,
-                    is_dragging: false,
-                    drop_target_ws: None,
-                });
-                Task::none()
-            }
-            Message::OverviewDragMove(pos) => {
-                if let Some(ref mut drag) = self.overview_drag {
-                    drag.cursor = Some(pos);
-                    let origin = *drag.press_origin.get_or_insert(pos);
-                    if !drag.is_dragging && pos.distance(origin) >= 6.0 {
+                let mut changed = false;
+                if let Some(ref mut drag) = self.launcher_drag {
+                    if Some(window) == self.overlay_id {
+                        drag.cursor = Some(position);
+                        let origin = *drag.press_origin.get_or_insert(position);
+                        if !drag.is_dragging && position.distance(origin) >= 6.0 {
+                            drag.is_dragging = true;
+                            changed = true;
+                        }
+                    } else if Some(window) == self.dock_id && !drag.is_dragging {
+                        // Reaching the dock with a press held in Launchpad is a drag.
                         drag.is_dragging = true;
-                        self.overview_rev = self.overview_rev.wrapping_add(1);
+                        changed = true;
                     }
+                    if drag.over_dock != over_dock {
+                        drag.over_dock = over_dock;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.dock_rev = self.dock_rev.wrapping_add(1);
                 }
                 Task::none()
             }
-            Message::OverviewDragEnd => {
-                let Some(drag) = self.overview_drag.take() else {
+            Message::LauncherDragEnd => {
+                let Some(drag) = self.launcher_drag.take() else {
                     return Task::none();
                 };
-                if !drag.is_dragging {
-                    wm::focus_window(&drag.window_id);
-                    return self.close_overlay_task();
-                }
-                let target_ws = drag
-                    .drop_target_ws
-                    .or_else(|| (self.overview_ws != drag.source_ws).then_some(self.overview_ws));
-                if let Some(target) = target_ws
-                    && target != drag.source_ws
-                {
-                    self.sync_dynamic_workspaces(true, Some((drag.window_id, target)), true);
-                    let target_pos = self
-                        .wm
-                        .workspaces
-                        .iter()
-                        .position(|w| w.index == self.overview_ws)
-                        .unwrap_or(0) as f32;
-                    if (self.overview_ws_anim.target - target_pos).abs() > 0.01 {
-                        self.overview_ws_anim.set_target(target_pos);
-                        self.stamp_anim_tick();
+                self.dock_rev = self.dock_rev.wrapping_add(1);
+                if drag.is_dragging {
+                    if drag.over_dock {
+                        let app_id = self
+                            .apps
+                            .apps
+                            .get(drag.app_idx)
+                            .map(|app| app.app_id.to_string());
+                        if let Some(app_id) = app_id {
+                            return self.set_app_pinned(app_id, true);
+                        }
                     }
+                    return Task::none();
                 }
-                self.overview_rev = self.overview_rev.wrapping_add(1);
-                Task::none()
-            }
-            Message::OverviewDropEnter(ws) => {
-                if let Some(ref mut drag) = self.overview_drag
-                    && drag.drop_target_ws != Some(ws)
-                {
-                    drag.drop_target_ws = Some(ws);
-                    if drag.is_dragging {
-                        self.overview_rev = self.overview_rev.wrapping_add(1);
-                    }
+                if let Some(app) = self.apps.apps.get(drag.app_idx) {
+                    AppIndexer::launch(&app.exec);
                 }
-                Task::none()
-            }
-            Message::OverviewDropExit(ws) => {
-                if let Some(ref mut drag) = self.overview_drag
-                    && drag.drop_target_ws == Some(ws)
-                {
-                    drag.drop_target_ws = None;
-                    if drag.is_dragging {
-                        self.overview_rev = self.overview_rev.wrapping_add(1);
-                    }
-                }
-                Task::none()
+                self.close_overlay_with_mode(true)
             }
             Message::SetVolume(v) => {
                 Arc::make_mut(&mut self.hw).volume_pct = v;
@@ -1619,10 +1468,7 @@ impl ShellState {
             }
             Message::WifiForget(ssid) => {
                 self.cc_wifi_status_msg = Some(format!("Removendo {ssid}..."));
-                Task::perform(
-                    hardware::forget_wifi_async(ssid),
-                    Message::WifiActionDone,
-                )
+                Task::perform(hardware::forget_wifi_async(ssid), Message::WifiActionDone)
             }
             Message::WifiActionDone(res) => {
                 self.cc_wifi_scanning = false;
@@ -1767,11 +1613,6 @@ impl ShellState {
                 }
                 self.super_tap_pending = false;
                 if matches!(key, Key::Named(Named::Escape)) && self.overlay_id.is_some() {
-                    if self.overview_drag.is_some() {
-                        self.overview_drag = None;
-                        self.overview_rev = self.overview_rev.wrapping_add(1);
-                        return Task::none();
-                    }
                     if self.launcher_ctx_target.is_some() {
                         self.launcher_ctx_target = None;
                         return Task::none();
@@ -1816,40 +1657,6 @@ impl ShellState {
                         _ => {}
                     }
                 }
-                if self.overlay_role == Some(SurfaceRole::Overview) {
-                    let cur_pos = self
-                        .wm
-                        .workspaces
-                        .iter()
-                        .position(|w| w.index == self.overview_ws)
-                        .unwrap_or(0);
-                    let max_pos = self.wm.workspaces.len().saturating_sub(1);
-                    match key {
-                        Key::Named(Named::ArrowRight | Named::PageDown) => {
-                            let next_pos = (cur_pos + 1).min(max_pos);
-                            if let Some(next_ws) = self.wm.workspaces.get(next_pos).map(|w| w.index) {
-                                self.select_overview_workspace(next_ws);
-                            }
-                        }
-                        Key::Named(Named::ArrowLeft | Named::PageUp) => {
-                            let prev_pos = cur_pos.saturating_sub(1);
-                            if let Some(prev_ws) = self.wm.workspaces.get(prev_pos).map(|w| w.index) {
-                                self.select_overview_workspace(prev_ws);
-                            }
-                        }
-                        Key::Named(Named::Enter) => {
-                            return self.update(Message::OverviewEnterWorkspace(self.overview_ws));
-                        }
-                        Key::Character(ref c) => {
-                            if let Ok(num) = c.parse::<usize>()
-                                && self.wm.workspaces.iter().any(|w| w.index == num)
-                            {
-                                self.select_overview_workspace(num);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
                 Task::none()
             }
             Message::KeyReleased(key) => {
@@ -1870,7 +1677,11 @@ impl ShellState {
         if self.closing_surfaces.contains(&window) {
             return iced::widget::Space::new().into();
         }
-        let role = self.surfaces.get(&window).copied().unwrap_or(SurfaceRole::TopBar);
+        let role = self
+            .surfaces
+            .get(&window)
+            .copied()
+            .unwrap_or(SurfaceRole::TopBar);
         match role {
             SurfaceRole::TopBar => {
                 let active_menu = match self.overlay_role {
@@ -1900,7 +1711,11 @@ impl ShellState {
                 let dock_animating = self.dock_reveal.is_active()
                     || !self.dock_launching.is_empty()
                     || self.dock_hover_anims.iter().any(SpringValue::is_active);
-                if self.dock_hovered || dock_animating {
+                let drop_hover = self
+                    .launcher_drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.is_dragging && drag.over_dock);
+                if self.dock_hovered || dock_animating || drop_hover {
                     ui::dock::view(
                         &self.tokens,
                         &self.config,
@@ -1912,6 +1727,7 @@ impl ShellState {
                         self.dock_reveal.value,
                         &self.dock_hover_anims,
                         true,
+                        drop_hover,
                     )
                 } else {
                     let tokens = Arc::clone(&self.tokens);
@@ -1932,6 +1748,7 @@ impl ShellState {
                             dock_hidden,
                             dock_reveal,
                             &[],
+                            false,
                             false,
                         )
                     })
@@ -1967,25 +1784,13 @@ impl ShellState {
                 hover_prev_anim: self.launcher_hover_prev_anim.value,
                 ctx_menu: self.launcher_ctx_target.as_ref(),
                 ctx_anim: self.launcher_ctx_anim.value,
+                drag: self.launcher_drag.as_ref(),
                 live_backdrop: self.launchpad_backdrop.as_ref(),
                 blur_pyramid: &self.launchpad_blur_pyramid,
                 anim_value: self.launchpad_anim.value,
                 closing: self.overlay_closing,
                 closing_for_launch: self.launchpad_closing_for_launch,
                 page_anim: self.launcher_page_anim.value,
-            }),
-            SurfaceRole::Overview => ui::overview::view(ui::overview::OverviewViewProps {
-                tokens: Arc::clone(&self.tokens),
-                wm: Arc::clone(&self.wm),
-                apps: Arc::clone(&self.apps),
-                wallpaper_handle: self.wallpaper_handle.clone(),
-                blur_pyramid: self.launchpad_blur_pyramid.clone(),
-                selected_ws: self.overview_ws,
-                ws_anim: self.overview_ws_anim.value,
-                hovered_win: self.overview_hovered_win.clone(),
-                drag: self.overview_drag.clone(),
-                overview_rev: self.overview_rev,
-                anim_progress: self.overlay_anim.eased(),
             }),
             SurfaceRole::ControlCenter => {
                 let top_bar_height = self.config.top_bar.height.clamp(28, 32);
@@ -2027,11 +1832,9 @@ impl ShellState {
                     self.overlay_anim.eased(),
                 )
             }
-            SurfaceRole::ConfirmModal(action) => ui::top_bar::confirm_modal_overlay(
-                &self.tokens,
-                action,
-                self.overlay_anim.eased(),
-            ),
+            SurfaceRole::ConfirmModal(action) => {
+                ui::top_bar::confirm_modal_overlay(&self.tokens, action, self.overlay_anim.eased())
+            }
         }
     }
 
@@ -2064,21 +1867,16 @@ impl ShellState {
             subs.push(iced::window::open_events().map(Message::WindowOpened));
         }
         if self.overlay_id.is_some() {
-            subs.push(
-                iced::keyboard::listen().filter_map(|event| match event {
-                    iced::keyboard::Event::KeyPressed { key, .. } => Some(Message::KeyPressed(key)),
-                    iced::keyboard::Event::KeyReleased { key, .. } => {
-                        Some(Message::KeyReleased(key))
-                    }
-                    _ => None,
-                }),
-            );
+            subs.push(iced::keyboard::listen().filter_map(|event| match event {
+                iced::keyboard::Event::KeyPressed { key, .. } => Some(Message::KeyPressed(key)),
+                iced::keyboard::Event::KeyReleased { key, .. } => Some(Message::KeyReleased(key)),
+                _ => None,
+            }));
         }
         let anim_active = self.has_active_animations();
-        let drag_active =
-            self.overlay_role == Some(SurfaceRole::Overview) && self.overview_drag.is_some();
+        let drag_active = self.launcher_drag.is_some();
         ANIM_RAW_ACTIVE.store(anim_active, Ordering::Relaxed);
-        OVERVIEW_DRAG_RAW_ACTIVE.store(drag_active, Ordering::Relaxed);
+        LAUNCHER_DRAG_ACTIVE.store(drag_active, Ordering::Relaxed);
 
         if anim_active
             && let Some(driver) = self.overlay_id.or(self.dock_id)
@@ -2088,29 +1886,39 @@ impl ShellState {
         }
 
         if anim_active || drag_active {
-            subs.push(iced::event::listen_raw(|event, _status, window| match event {
-                iced::Event::Window(iced::window::Event::RedrawRequested(at))
-                    if ANIM_RAW_ACTIVE.load(Ordering::Relaxed)
-                        && ANIM_DRIVER_WINDOW
-                            .try_lock()
-                            .ok()
-                            .and_then(|g| *g)
-                            == Some(window) =>
-                {
-                    Some(Message::FrameTick { window, at })
-                }
-                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position })
-                    if OVERVIEW_DRAG_RAW_ACTIVE.load(Ordering::Relaxed) =>
-                {
-                    Some(Message::OverviewDragMove(position))
-                }
-                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                    iced::mouse::Button::Left,
-                )) if OVERVIEW_DRAG_RAW_ACTIVE.load(Ordering::Relaxed) => {
-                    Some(Message::OverviewDragEnd)
-                }
-                _ => None,
-            }));
+            subs.push(iced::event::listen_raw(
+                |event, _status, window| match event {
+                    iced::Event::Window(iced::window::Event::RedrawRequested(at))
+                        if ANIM_RAW_ACTIVE.load(Ordering::Relaxed)
+                            && ANIM_DRIVER_WINDOW.try_lock().ok().and_then(|g| *g)
+                                == Some(window) =>
+                    {
+                        Some(Message::FrameTick { window, at })
+                    }
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { position })
+                        if LAUNCHER_DRAG_ACTIVE.load(Ordering::Relaxed) =>
+                    {
+                        Some(Message::LauncherDragCursor { window, position })
+                    }
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                        iced::mouse::Button::Left,
+                    )) if LAUNCHER_DRAG_ACTIVE.load(Ordering::Relaxed) => {
+                        Some(Message::LauncherDragEnd)
+                    }
+                    iced::Event::Touch(iced::touch::Event::FingerMoved { position, .. })
+                        if LAUNCHER_DRAG_ACTIVE.load(Ordering::Relaxed) =>
+                    {
+                        Some(Message::LauncherDragCursor { window, position })
+                    }
+                    iced::Event::Touch(
+                        iced::touch::Event::FingerLifted { .. }
+                        | iced::touch::Event::FingerLost { .. },
+                    ) if LAUNCHER_DRAG_ACTIVE.load(Ordering::Relaxed) => {
+                        Some(Message::LauncherDragEnd)
+                    }
+                    _ => None,
+                },
+            ));
         }
 
         Subscription::batch(subs)
@@ -2155,6 +1963,22 @@ impl ShellState {
         )
     }
 
+    /// Whether a pointer position local to the Launchpad surface is over the
+    /// floating dock pill (with a small forgiving margin for the drop gesture).
+    fn point_over_dock(&self, position: iced::Point) -> bool {
+        let out = self.wm.output;
+        if out.width <= 0 || out.height <= 0 {
+            return false;
+        }
+        let dock_w = ui::dock::desired_width(&self.config, &self.wm) as f32;
+        let icon = self.config.dock.icon_size.clamp(36, 54) as f32;
+        let visual_h = icon + 42.0;
+        let x0 = (out.width as f32 - dock_w) * 0.5 - 16.0;
+        let x1 = x0 + dock_w + 32.0;
+        let y0 = out.height as f32 - visual_h - 16.0;
+        position.x >= x0 && position.x <= x1 && position.y >= y0
+    }
+
     #[inline]
     fn launcher_total_pages(&self) -> usize {
         if self.launcher_matches.is_empty() {
@@ -2168,25 +1992,9 @@ impl ShellState {
         self.launcher_kbd_active = true;
         self.launcher_selected = idx;
         self.launcher_page = idx / ui::launcher::PER_PAGE;
-        self.launcher_page_anim.set_target(self.launcher_page as f32);
+        self.launcher_page_anim
+            .set_target(self.launcher_page as f32);
         self.stamp_anim_tick();
-    }
-
-    fn select_overview_workspace(&mut self, ws: usize) {
-        let target_pos = self
-            .wm
-            .workspaces
-            .iter()
-            .position(|w| w.index == ws)
-            .unwrap_or(0) as f32;
-        if ws != self.overview_ws {
-            self.overview_ws = ws;
-            self.last_pila_ws = ws;
-            self.overview_ws_anim.set_target(target_pos);
-            self.overview_rev = self.overview_rev.wrapping_add(1);
-            self.stamp_anim_tick();
-            wm::switch_workspace(ws);
-        }
     }
 
     fn sync_dynamic_workspaces(
@@ -2218,11 +2026,8 @@ impl ShellState {
             .map(|w| w.index)
             .unwrap_or(self.last_pila_ws.max(1));
 
-        let plan = wm::plan_dynamic_workspaces(
-            &snap.windows,
-            cur_active_ws,
-            allow_compact_active_empty,
-        );
+        let plan =
+            wm::plan_dynamic_workspaces(&snap.windows, cur_active_ws, allow_compact_active_empty);
 
         let mut moves: Vec<(String, usize)> = Vec::new();
         if let Some(ref moved_id) = extra_id
@@ -2252,12 +2057,8 @@ impl ShellState {
             {
                 fw.workspace = wm::remap_workspace_index(fw.workspace, &plan.occupied);
             }
-            self.last_pila_ws =
-                wm::remap_workspace_index(self.last_pila_ws.max(1), &plan.occupied)
-                    .clamp(1, plan.workspaces.len().max(1));
-            self.overview_ws =
-                wm::remap_workspace_index(self.overview_ws.max(1), &plan.occupied)
-                    .clamp(1, plan.workspaces.len().max(1));
+            self.last_pila_ws = wm::remap_workspace_index(self.last_pila_ws.max(1), &plan.occupied)
+                .clamp(1, plan.workspaces.len().max(1));
         }
         snap.workspaces = plan.workspaces;
 
@@ -2266,11 +2067,7 @@ impl ShellState {
             .is_some_and(|until| Instant::now() < until);
 
         if dispatch_pila && !moves.is_empty() && (extra_id.is_some() || !in_cooldown) {
-            let restore_ws = if self.overlay_role == Some(SurfaceRole::Overview) {
-                Some(self.overview_ws)
-            } else {
-                snap.workspaces.iter().find(|w| w.active).map(|w| w.index)
-            };
+            let restore_ws = snap.workspaces.iter().find(|w| w.active).map(|w| w.index);
             self.ws_compact_cooldown_until = Some(Instant::now() + Duration::from_millis(600));
             wm::apply_workspace_moves(moves, restore_ws);
         }
@@ -2314,7 +2111,10 @@ fn alnum_contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
         if !h[i].is_ascii_alphanumeric() || !h[i].eq_ignore_ascii_case(&first) {
             continue;
         }
-        let mut hi = h[i + 1..].iter().copied().filter(|b| b.is_ascii_alphanumeric());
+        let mut hi = h[i + 1..]
+            .iter()
+            .copied()
+            .filter(|b| b.is_ascii_alphanumeric());
         let mut ni = needle.bytes().filter(|b| b.is_ascii_alphanumeric()).skip(1);
         let matched = loop {
             match (ni.next(), hi.next()) {
@@ -2336,24 +2136,30 @@ fn alnum_contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 
 fn subscribe_ipc() -> Subscription<IpcCommand> {
     Subscription::run(|| {
-        iced::stream::channel(16, |mut output: futures_mpsc::Sender<IpcCommand>| async move {
-            let sock = socket_path();
-            let _ = std::fs::remove_file(&sock);
-            let Ok(listener) = TokioUnixListener::bind(&sock) else {
-                eprintln!("[penguimde] Falha ao abrir socket IPC em {}", sock.display());
-                return;
-            };
-            let mut buf = Vec::with_capacity(16);
-            while let Ok((mut stream, _)) = listener.accept().await {
-                buf.clear();
-                if stream.read_to_end(&mut buf).await.is_ok()
-                    && let Some(cmd) = penguimde_core::ipc::decode_command_bytes(&buf)
-                    && output.send(cmd).await.is_err()
-                {
-                    break;
+        iced::stream::channel(
+            16,
+            |mut output: futures_mpsc::Sender<IpcCommand>| async move {
+                let sock = socket_path();
+                let _ = std::fs::remove_file(&sock);
+                let Ok(listener) = TokioUnixListener::bind(&sock) else {
+                    eprintln!(
+                        "[penguimde] Falha ao abrir socket IPC em {}",
+                        sock.display()
+                    );
+                    return;
+                };
+                let mut buf = Vec::with_capacity(16);
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    buf.clear();
+                    if stream.read_to_end(&mut buf).await.is_ok()
+                        && let Some(cmd) = penguimde_core::ipc::decode_command_bytes(&buf)
+                        && output.send(cmd).await.is_err()
+                    {
+                        break;
+                    }
                 }
-            }
-        })
+            },
+        )
     })
 }
 
@@ -2383,7 +2189,6 @@ fn handle_relaunch() -> Result<(), String> {
 }
 
 fn main() -> iced_layershell::Result {
-    penguimde_ui::configure_vulkan_only();
     let cli = Cli::parse();
     if cli.relaunch {
         if let Err(err) = handle_relaunch() {
@@ -2397,6 +2202,7 @@ fn main() -> iced_layershell::Result {
     {
         return Ok(());
     }
+    penguimde_ui::configure_vulkan_only();
 
     let initial_cfg = PenguinConfig::load();
     let initial_tokens = ThemeTokens::load();
@@ -2446,7 +2252,11 @@ mod backend_bench {
         let t0 = Instant::now();
         let indexer = AppIndexer::load();
         let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        println!("[BENCH] AppIndexer::load: {:.3} ms ({} apps)", load_ms, indexer.apps.len());
+        println!(
+            "[BENCH] AppIndexer::load: {:.3} ms ({} apps)",
+            load_ms,
+            indexer.apps.len()
+        );
 
         // 2. AppIndexer::find_by_app_id (10_000 lookups)
         let mut queries: Vec<String> = indexer
@@ -2466,7 +2276,10 @@ mod backend_bench {
             }
         }
         let find_ms = t1.elapsed().as_secs_f64() * 1000.0;
-        println!("[BENCH] find_by_app_id x10000: {:.3} ms (hits={})", find_ms, hits);
+        println!(
+            "[BENCH] find_by_app_id x10000: {:.3} ms (hits={})",
+            find_ms, hits
+        );
 
         // 3. AppIndexer::search (200 queries)
         let search_queries = ["", "f", "fi", "fire", "set", "term", "code", "xyz123"];
@@ -2477,7 +2290,10 @@ mod backend_bench {
             total_matches += black_box(indexer.search(black_box(q))).len();
         }
         let search_ms = t2.elapsed().as_secs_f64() * 1000.0;
-        println!("[BENCH] search x200: {:.3} ms (total_matches={})", search_ms, total_matches);
+        println!(
+            "[BENCH] search x200: {:.3} ms (total_matches={})",
+            search_ms, total_matches
+        );
 
         // 4. HardwareStatus::poll_fast (10 iterations)
         let prev = HardwareStatus::poll_fast(None);
@@ -2486,7 +2302,11 @@ mod backend_bench {
             black_box(HardwareStatus::poll_fast(Some(&prev)));
         }
         let poll_fast_ms = t3.elapsed().as_secs_f64() * 1000.0;
-        println!("[BENCH] HardwareStatus::poll_fast x10: {:.3} ms ({:.3} ms/poll)", poll_fast_ms, poll_fast_ms / 10.0);
+        println!(
+            "[BENCH] HardwareStatus::poll_fast x10: {:.3} ms ({:.3} ms/poll)",
+            poll_fast_ms,
+            poll_fast_ms / 10.0
+        );
 
         // 4b. HardwareStatus::poll_in_process (1000 iterations)
         let t3b = Instant::now();
@@ -2494,7 +2314,11 @@ mod backend_bench {
             black_box(HardwareStatus::poll_in_process());
         }
         let poll_inproc_ms = t3b.elapsed().as_secs_f64() * 1000.0;
-        println!("[BENCH] HardwareStatus::poll_in_process x1000: {:.3} ms ({:.4} ms/poll)", poll_inproc_ms, poll_inproc_ms / 1000.0);
+        println!(
+            "[BENCH] HardwareStatus::poll_in_process x1000: {:.3} ms ({:.4} ms/poll)",
+            poll_inproc_ms,
+            poll_inproc_ms / 1000.0
+        );
 
         // 5. HardwareStatus::poll (3 iterations)
         let t4 = Instant::now();
@@ -2502,7 +2326,11 @@ mod backend_bench {
             black_box(HardwareStatus::poll());
         }
         let poll_full_ms = t4.elapsed().as_secs_f64() * 1000.0;
-        println!("[BENCH] HardwareStatus::poll x3: {:.3} ms ({:.3} ms/poll)", poll_full_ms, poll_full_ms / 3.0);
+        println!(
+            "[BENCH] HardwareStatus::poll x3: {:.3} ms ({:.3} ms/poll)",
+            poll_full_ms,
+            poll_full_ms / 3.0
+        );
 
         // 6. IPC encode + decode over UnixStream::pair (2000 round-trips)
         let cmds = [
@@ -2524,6 +2352,9 @@ mod backend_bench {
             }
         }
         let ipc_ms = t5.elapsed().as_secs_f64() * 1000.0;
-        println!("[BENCH] IPC encode+decode x2000: {:.3} ms (decoded={})", ipc_ms, decoded);
+        println!(
+            "[BENCH] IPC encode+decode x2000: {:.3} ms (decoded={})",
+            ipc_ms, decoded
+        );
     }
 }

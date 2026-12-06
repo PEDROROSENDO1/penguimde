@@ -2,19 +2,17 @@ use crate::system::hardware::HardwareStatus;
 use crate::ui::{GlobalMenuKind, Message, PowerAction};
 use crate::wm::WindowInfo;
 use chrono::{Datelike, Local, NaiveDate};
-use iced::widget::{Space, button, column, container, row, slider, text};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 use penguimde_core::theme::ThemeTokens;
 use penguimde_ui::components::{
     accent_button, divider, glass_card, pill_badge, popover_panel, progress_bar_f32,
-    secondary_button,
 };
 use penguimde_ui::fonts::{bold_font, ui_font};
 use penguimde_ui::icons::{self, icon};
 use penguimde_ui::theme::{
-    MAC_BLACK, MAC_GREEN_NORMAL, MAC_SURFACE_ACTIVE,
-    MAC_SURFACE_HOVER, MAC_TEXT_MUTED, MAC_TEXT_PRIMARY, MAC_TEXT_SECONDARY, menu_item_button,
-    styled_slider, top_bar_surface,
+    MAC_BLACK, MAC_GREEN_NORMAL, MAC_SURFACE_ACTIVE, MAC_SURFACE_HOVER, MAC_TEXT_MUTED,
+    MAC_TEXT_PRIMARY, MAC_TEXT_SECONDARY, menu_item_button, top_bar_surface,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +115,6 @@ pub fn view(
     active_menu: Option<GlobalMenuKind>,
     cc_open: bool,
 ) -> Element<'static, Message> {
-
     // 1. LEFT: Brand Icon + Active App Name (Semibold) + Global Menu Bar + Workspace Switcher Pills
     let sys_active = active_menu == Some(GlobalMenuKind::System);
     let brand_btn = bar_element_pill(
@@ -314,22 +311,22 @@ pub fn dropdown_view<'a>(
         GlobalMenuKind::Calendar => (
             calendar_popup(tokens),
             Alignment::Center,
-            iced::Padding { top, right: 0.0, bottom: 0.0, left: 0.0 },
-        ),
-        GlobalMenuKind::Volume => (
-            volume_popup(tokens, hw),
-            Alignment::End,
-            iced::Padding { top, right: 110.0, bottom: 0.0, left: 0.0 },
-        ),
-        GlobalMenuKind::Brightness => (
-            brightness_popup(tokens, hw),
-            Alignment::End,
-            iced::Padding { top, right: 55.0, bottom: 0.0, left: 0.0 },
+            iced::Padding {
+                top,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            },
         ),
         GlobalMenuKind::Battery => (
             battery_popup(tokens, hw),
             Alignment::End,
-            iced::Padding { top, right: 32.0, bottom: 0.0, left: 0.0 },
+            iced::Padding {
+                top,
+                right: 32.0,
+                bottom: 0.0,
+                left: 0.0,
+            },
         ),
         _ => {
             let left = match kind {
@@ -344,7 +341,12 @@ pub fn dropdown_view<'a>(
             (
                 global_menu_list(tokens, kind, active_win, active_profile),
                 Alignment::Start,
-                iced::Padding { top, right: 0.0, bottom: 0.0, left },
+                iced::Padding {
+                    top,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left,
+                },
             )
         }
     };
@@ -364,40 +366,116 @@ fn global_menu_list<'a>(
         GlobalMenuKind::System => vec![
             ("Sobre o PenguinDE", "", Message::OpenSettings),
             ("Preferências do Sistema...", "⌘,", Message::OpenSettings),
-            ("Launchpad de Aplicativos", "Super", Message::ToggleLaunchpad),
-            ("Visão Geral (Mission Control)", "F3", Message::ToggleOverview),
-            ("Recarregar Tema & Config", "⌘R", Message::ReloadThemeAndConfig),
-            ("Suspender Sessão...", "", Message::RequestPowerConfirm(PowerAction::Suspend)),
-            ("Reiniciar...", "", Message::RequestPowerConfirm(PowerAction::Reboot)),
-            ("Desligar...", "", Message::RequestPowerConfirm(PowerAction::PowerOff)),
+            (
+                "Launchpad de Aplicativos",
+                "Super",
+                Message::ToggleLaunchpad,
+            ),
+            (
+                "Visão Geral (Mission Control)",
+                "F3",
+                Message::RunWmAction("overview".to_string()),
+            ),
+            (
+                "Recarregar Tema & Config",
+                "⌘R",
+                Message::ReloadThemeAndConfig,
+            ),
+            (
+                "Suspender Sessão...",
+                "",
+                Message::RequestPowerConfirm(PowerAction::Suspend),
+            ),
+            (
+                "Reiniciar...",
+                "",
+                Message::RequestPowerConfirm(PowerAction::Reboot),
+            ),
+            (
+                "Desligar...",
+                "",
+                Message::RequestPowerConfirm(PowerAction::PowerOff),
+            ),
         ],
         GlobalMenuKind::File => match profile {
             AppProfile::Terminal => vec![
-                ("Nova Janela do Terminal", "⌘N", Message::LaunchApp("foot".to_string())),
-                ("Gerenciador de Arquivos", "⌘O", Message::LaunchApp("penguimde-files".to_string())),
-                ("Fechar Janela", "⌘W", close_msg(focused_id.as_deref().map(str::to_string))),
+                (
+                    "Nova Janela do Terminal",
+                    "⌘N",
+                    Message::LaunchApp("foot".to_string()),
+                ),
+                (
+                    "Gerenciador de Arquivos",
+                    "⌘O",
+                    Message::LaunchApp("penguimde-files".to_string()),
+                ),
+                (
+                    "Fechar Janela",
+                    "⌘W",
+                    close_msg(focused_id.as_deref().map(str::to_string)),
+                ),
             ],
             _ => vec![
                 ("Abrir Launchpad", "Super", Message::ToggleLaunchpad),
-                ("Gerenciador de Arquivos", "⌘O", Message::LaunchApp("penguimde-files".to_string())),
-                ("Fechar Janela Ativa", "⌘W", close_msg(focused_id.as_deref().map(str::to_string))),
+                (
+                    "Gerenciador de Arquivos",
+                    "⌘O",
+                    Message::LaunchApp("penguimde-files".to_string()),
+                ),
+                (
+                    "Fechar Janela Ativa",
+                    "⌘W",
+                    close_msg(focused_id.as_deref().map(str::to_string)),
+                ),
             ],
         },
         GlobalMenuKind::Edit => vec![
             ("Preferências de Aparência...", "⌘,", Message::OpenSettings),
-            ("Recarregar Tokens Visuais", "⌘R", Message::ReloadThemeAndConfig),
+            (
+                "Recarregar Tokens Visuais",
+                "⌘R",
+                Message::ReloadThemeAndConfig,
+            ),
         ],
         GlobalMenuKind::View => vec![
-            ("Mission Control (Áreas)", "F3", Message::ToggleOverview),
-            ("Alternar Tela Cheia", "F11", Message::RunWmAction("fullscreen".to_string())),
-            ("Maximizar Janela", "⌘M", Message::RunWmAction("maximize".to_string())),
+            (
+                "Mission Control (Áreas)",
+                "F3",
+                Message::RunWmAction("overview".to_string()),
+            ),
+            (
+                "Alternar Tela Cheia",
+                "F11",
+                Message::RunWmAction("fullscreen".to_string()),
+            ),
+            (
+                "Maximizar Janela",
+                "⌘M",
+                Message::RunWmAction("maximize".to_string()),
+            ),
         ],
         GlobalMenuKind::Window => {
             let mut v = vec![
-                ("Minimizar Janela", "⌘H", minimize_msg(focused_id.as_deref().map(str::to_string))),
-                ("Maximizar / Restaurar", "⌘M", Message::RunWmAction("maximize".to_string())),
-                ("Encaixar à Esquerda", "⌘←", Message::RunWmAction("snap-left".to_string())),
-                ("Encaixar à Direita", "⌘→", Message::RunWmAction("snap-right".to_string())),
+                (
+                    "Minimizar Janela",
+                    "⌘H",
+                    minimize_msg(focused_id.as_deref().map(str::to_string)),
+                ),
+                (
+                    "Maximizar / Restaurar",
+                    "⌘M",
+                    Message::RunWmAction("maximize".to_string()),
+                ),
+                (
+                    "Encaixar à Esquerda",
+                    "⌘←",
+                    Message::RunWmAction("snap-left".to_string()),
+                ),
+                (
+                    "Encaixar à Direita",
+                    "⌘→",
+                    Message::RunWmAction("snap-right".to_string()),
+                ),
             ];
             if let Some(id) = focused_id {
                 v.push(("Fechar Janela", "⌘W", Message::CloseWindow(id.to_string())));
@@ -561,7 +639,11 @@ fn day_lbl<'a>(tokens: &'a ThemeTokens, d: &'a str) -> Element<'a, Message> {
     .into()
 }
 
-fn stat_row<'a>(label: &'static str, value: String, tokens: &'a ThemeTokens) -> Element<'a, Message> {
+fn stat_row<'a>(
+    label: &'static str,
+    value: String,
+    tokens: &'a ThemeTokens,
+) -> Element<'a, Message> {
     row![
         text(label)
             .size(11.5)
@@ -577,102 +659,6 @@ fn stat_row<'a>(label: &'static str, value: String, tokens: &'a ThemeTokens) -> 
     .into()
 }
 
-fn volume_popup<'a>(tokens: &'a ThemeTokens, hw: &'a HardwareStatus) -> Element<'a, Message> {
-    let vol_ic = crate::ui::volume_icon(hw);
-    let vol_txt = if hw.muted {
-        "Mudo".to_string()
-    } else {
-        format!("{}%", hw.volume_pct)
-    };
-
-    let body = column![
-        row![
-            icon(vol_ic, 15.0),
-            text("Saída de Áudio")
-                .size(13.5)
-                .font(bold_font(tokens))
-                .color(MAC_TEXT_PRIMARY),
-            Space::new().width(Length::Fill),
-            pill_badge(tokens, vol_txt),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        row![
-            secondary_button(tokens, "−", Message::StepVolume(-5)),
-            slider(0..=150, hw.volume_pct.min(150), Message::SetVolume)
-                .width(Length::Fill)
-                .style(move |_, status| styled_slider(tokens, status)),
-            secondary_button(tokens, "+", Message::StepVolume(5)),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        row![
-            secondary_button(tokens, "0%", Message::SetVolume(0)),
-            secondary_button(tokens, "25%", Message::SetVolume(25)),
-            secondary_button(tokens, "50%", Message::SetVolume(50)),
-            secondary_button(tokens, "75%", Message::SetVolume(75)),
-            secondary_button(tokens, "100%", Message::SetVolume(100)),
-            Space::new().width(Length::Fill),
-            accent_button(
-                tokens,
-                if hw.muted { "Ativar Som" } else { "Silenciar" },
-                Message::ToggleMute,
-            ),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(12);
-
-    popover_panel(tokens, body)
-        .padding(14)
-        .width(Length::Fixed(330.0))
-        .into()
-}
-
-fn brightness_popup<'a>(tokens: &'a ThemeTokens, hw: &'a HardwareStatus) -> Element<'a, Message> {
-    let body = column![
-        row![
-            icon(icons::sun(), 15.0),
-            text("Brilho da Tela")
-                .size(13.5)
-                .font(bold_font(tokens))
-                .color(MAC_TEXT_PRIMARY),
-            Space::new().width(Length::Fill),
-            pill_badge(tokens, format!("{}%", hw.brightness_pct)),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        row![
-            secondary_button(tokens, "−", Message::StepBrightness(-5)),
-            slider(
-                5..=100,
-                hw.brightness_pct.clamp(5, 100),
-                Message::SetBrightness,
-            )
-            .width(Length::Fill)
-            .style(move |_, status| styled_slider(tokens, status)),
-            secondary_button(tokens, "+", Message::StepBrightness(5)),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        row![
-            secondary_button(tokens, "25%", Message::SetBrightness(25)),
-            secondary_button(tokens, "50%", Message::SetBrightness(50)),
-            secondary_button(tokens, "75%", Message::SetBrightness(75)),
-            secondary_button(tokens, "100%", Message::SetBrightness(100)),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(12);
-
-    popover_panel(tokens, body)
-        .padding(14)
-        .width(Length::Fixed(320.0))
-        .into()
-}
-
 fn battery_popup<'a>(tokens: &'a ThemeTokens, hw: &'a HardwareStatus) -> Element<'a, Message> {
     let pct = hw.battery_pct.unwrap_or(100);
     let info = hw.battery_info.as_ref();
@@ -685,20 +671,14 @@ fn battery_popup<'a>(tokens: &'a ThemeTokens, hw: &'a HardwareStatus) -> Element
             format!("⚡ {pct}%"),
         )
     } else {
-        (
-            icons::battery(),
-            "Bateria & Energia",
-            format!("{pct}%"),
-        )
+        (icons::battery(), "Bateria & Energia", format!("{pct}%"))
     };
 
-    let state_txt = info
-        .map(|i| i.status.as_str())
-        .unwrap_or(if charging {
-            "Conectado à tomada — Carregando"
-        } else {
-            "Alimentado pela bateria"
-        });
+    let state_txt = info.map(|i| i.status.as_str()).unwrap_or(if charging {
+        "Conectado à tomada — Carregando"
+    } else {
+        "Alimentado pela bateria"
+    });
 
     let time_txt = info
         .and_then(|i| i.time_remaining.as_deref())
@@ -716,7 +696,11 @@ fn battery_popup<'a>(tokens: &'a ThemeTokens, hw: &'a HardwareStatus) -> Element
                 text(state_txt)
                     .size(13.0)
                     .font(bold_font(tokens))
-                    .color(if charging { MAC_GREEN_NORMAL } else { MAC_TEXT_PRIMARY }),
+                    .color(if charging {
+                        MAC_GREEN_NORMAL
+                    } else {
+                        MAC_TEXT_PRIMARY
+                    }),
                 Space::new().width(Length::Fill),
                 text(time_txt)
                     .size(11.5)
@@ -747,22 +731,21 @@ fn battery_popup<'a>(tokens: &'a ThemeTokens, hw: &'a HardwareStatus) -> Element
             ));
         }
         if let Some(pw) = i.power_w {
-            let label = if charging { "Taxa de Recarga" } else { "Consumo Atual" };
-            telemetry_col = telemetry_col.push(stat_row(
-                label,
-                format!("{:.2} W", pw),
-                tokens,
-            ));
+            let label = if charging {
+                "Taxa de Recarga"
+            } else {
+                "Consumo Atual"
+            };
+            telemetry_col = telemetry_col.push(stat_row(label, format!("{:.2} W", pw), tokens));
         }
         if let Some(v) = i.voltage_v {
-            telemetry_col = telemetry_col.push(stat_row(
-                "Tensão",
-                format!("{:.2} V", v),
-                tokens,
-            ));
+            telemetry_col = telemetry_col.push(stat_row("Tensão", format!("{:.2} V", v), tokens));
         }
         if let (Some(now_wh), Some(full_wh)) = (i.energy_now_wh, i.energy_full_wh) {
-            let design_txt = i.energy_design_wh.map(|d| format!(" (Design: {:.1} Wh)", d)).unwrap_or_default();
+            let design_txt = i
+                .energy_design_wh
+                .map(|d| format!(" (Design: {:.1} Wh)", d))
+                .unwrap_or_default();
             telemetry_col = telemetry_col.push(stat_row(
                 "Capacidade de Energia",
                 format!("{:.1} / {:.1} Wh{}", now_wh, full_wh, design_txt),
@@ -774,10 +757,15 @@ fn battery_popup<'a>(tokens: &'a ThemeTokens, hw: &'a HardwareStatus) -> Element
         } else {
             "Desconectado (Bateria)"
         };
-        telemetry_col = telemetry_col.push(stat_row("Fonte de Alimentação", ac_txt.to_string(), tokens));
+        telemetry_col =
+            telemetry_col.push(stat_row("Fonte de Alimentação", ac_txt.to_string(), tokens));
         if let Some(ref mfr) = i.manufacturer {
             let model_txt = i.model.as_deref().unwrap_or("");
-            telemetry_col = telemetry_col.push(stat_row("Fabricante & Modelo", format!("{mfr} {model_txt}").trim().to_string(), tokens));
+            telemetry_col = telemetry_col.push(stat_row(
+                "Fabricante & Modelo",
+                format!("{mfr} {model_txt}").trim().to_string(),
+                tokens,
+            ));
         }
         if let Some(ref tech) = i.technology {
             telemetry_col = telemetry_col.push(stat_row("Tecnologia", tech.clone(), tokens));

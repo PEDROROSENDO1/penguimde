@@ -54,6 +54,20 @@ pub struct BackdropBlurConfig {
     pub scrim_alpha: f32,
     /// Vibrancy saturation multiplier (`1.0` = neutral, `~1.14` = subtle Apple vibrancy).
     pub saturation: f32,
+    /// Optional sub-rectangle of the backdrop to sample, as `[u, v, width, height]`
+    /// in normalized `0.0..=1.0` coordinates. `None` uses the whole backdrop.
+    ///
+    /// This lets a small surface (e.g. the floating dock pill) show the exact
+    /// desktop region behind it instead of a squeezed fullscreen image.
+    pub crop: Option<[f32; 4]>,
+    /// Rounded-rectangle mask radii (in logical pixels) applied to the shader
+    /// output, in `[top_left, top_right, bottom_right, bottom_left]` order, so
+    /// the blurred glass pill never leaks past its continuous corners.
+    pub border_radius: [f32; 4],
+    /// Enables macOS 26 "Liquid Glass" material shading: a lifted vertical body
+    /// gradient, edge refraction, specular rim and frosted grain. Works even on
+    /// a completely flat desktop, where there is little detail to blur.
+    pub glass: bool,
 }
 
 impl Default for BackdropBlurConfig {
@@ -65,7 +79,154 @@ impl Default for BackdropBlurConfig {
             scrim_color: Color::from_rgb8(10, 10, 12),
             scrim_alpha: 0.48,
             saturation: 1.14,
+            crop: None,
+            border_radius: [0.0; 4],
+            glass: false,
         }
+    }
+}
+
+/// Native `iced_wgpu` backdrop-blur effect.
+///
+/// Iced 0.14 does **not** ship an `iced_wgpu::blur::BackdropBlur` type; its
+/// supported native extension point for this is a custom
+/// [`shader::Program`]/[`shader::Primitive`] running on the wgpu renderer.
+/// This builder is the ergonomic front-end for that path:
+///
+/// ```ignore
+/// let blur = BackdropBlur::new(frame)
+///     .blur_strength(0.82)
+///     .border_radius(26.0)
+///     .saturation(1.25)
+///     .tint(Color::from_rgb8(12, 12, 16), 0.20)
+///     .crop([0.40, 0.92, 0.20, 0.07])
+///     .glass(true)
+///     .view();
+/// ```
+#[derive(Debug, Clone)]
+pub struct BackdropBlur {
+    frame: BackdropFrame,
+    blur_strength: f32,
+    opacity: f32,
+    scale: f32,
+    tint: Color,
+    tint_alpha: f32,
+    saturation: f32,
+    crop: Option<[f32; 4]>,
+    border_radius: [f32; 4],
+    glass: bool,
+}
+
+impl BackdropBlur {
+    /// Starts a blur over `frame` at full strength with no tint.
+    pub fn new(frame: BackdropFrame) -> Self {
+        Self {
+            frame,
+            blur_strength: 1.0,
+            opacity: 1.0,
+            scale: 1.0,
+            tint: Color::BLACK,
+            tint_alpha: 0.0,
+            saturation: 1.14,
+            crop: None,
+            border_radius: [0.0; 4],
+            glass: false,
+        }
+    }
+
+    /// Blur strength, `0.0` (crisp half-res backdrop) to `1.0` (full
+    /// Dual-Kawase frost).
+    #[must_use]
+    pub fn blur_strength(mut self, strength: f32) -> Self {
+        self.blur_strength = strength.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Surface opacity, `0.0..=1.0`.
+    #[must_use]
+    pub fn opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Gentle centered zoom factor (`>= 1.0`).
+    #[must_use]
+    pub fn scale(mut self, scale: f32) -> Self {
+        self.scale = scale.clamp(1.0, 2.0);
+        self
+    }
+
+    /// Frosted tint / scrim color and strength.
+    #[must_use]
+    pub fn tint(mut self, color: Color, alpha: f32) -> Self {
+        self.tint = color;
+        self.tint_alpha = alpha.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Vibrancy saturation multiplier (`1.0` = neutral, `~1.2` = Apple vibrancy).
+    #[must_use]
+    pub fn saturation(mut self, saturation: f32) -> Self {
+        self.saturation = saturation.clamp(0.0, 2.0);
+        self
+    }
+
+    /// Samples only `[u, v, width, height]` of the backdrop (normalized), so a
+    /// small surface can show the exact desktop region behind it.
+    #[must_use]
+    pub fn crop(mut self, crop: [f32; 4]) -> Self {
+        self.crop = Some([
+            crop[0].clamp(0.0, 1.0),
+            crop[1].clamp(0.0, 1.0),
+            crop[2].clamp(0.0, 1.0),
+            crop[3].clamp(0.0, 1.0),
+        ]);
+        self
+    }
+
+    /// Uniform rounded-corner radius, in logical pixels.
+    #[must_use]
+    pub fn border_radius(mut self, radius: f32) -> Self {
+        let radius = radius.max(0.0);
+        self.border_radius = [radius; 4];
+        self
+    }
+
+    /// Per-corner rounded radii, in logical pixels
+    /// (`[top_left, top_right, bottom_right, bottom_left]`).
+    #[must_use]
+    pub fn border_radii(mut self, radii: [f32; 4]) -> Self {
+        self.border_radius = radii.map(|r| r.max(0.0));
+        self
+    }
+
+    /// Enables the macOS 26 "Liquid Glass" material shading (body gradient,
+    /// edge refraction, specular rim and frosted grain).
+    #[must_use]
+    pub fn glass(mut self, glass: bool) -> Self {
+        self.glass = glass;
+        self
+    }
+
+    /// Builds the native `iced_wgpu` shader element.
+    pub fn view<Message: 'static>(&self) -> Element<'static, Message> {
+        Shader::new(BackdropBlurProgram {
+            frame: self.frame.clone(),
+            config: BackdropBlurConfig {
+                blur_progress: self.blur_strength,
+                opacity: self.opacity,
+                scale: self.scale,
+                scrim_color: self.tint,
+                scrim_alpha: self.tint_alpha,
+                saturation: self.saturation,
+                crop: self.crop,
+                border_radius: self.border_radius,
+                glass: self.glass,
+            },
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
     }
 }
 
@@ -73,10 +234,10 @@ impl Default for BackdropBlurConfig {
 ///
 /// The expensive Dual-Kawase mip pyramid runs **once** on the GPU whenever `frame.id`
 /// changes; subsequent animation frames draw in a single textured fullscreen-triangle pass.
-pub fn backdrop_blur<'a, Message: 'a>(
-    frame: &'a BackdropFrame,
+pub fn backdrop_blur<Message: 'static>(
+    frame: &BackdropFrame,
     config: BackdropBlurConfig,
-) -> Element<'a, Message> {
+) -> Element<'static, Message> {
     Shader::new(BackdropBlurProgram {
         frame: frame.clone(),
         config,
@@ -196,6 +357,12 @@ struct CompositeUniform {
     inv_scale: f32,
     saturation: f32,
     is_srgb: u32,
+    use_crop: u32,
+    crop_min: vec2<f32>,
+    crop_size: vec2<f32>,
+    rect_size: vec2<f32>,
+    radii: vec4<f32>,
+    glass: u32,
     _pad0: u32,
     _pad1: u32,
     _pad2: u32,
@@ -211,20 +378,69 @@ fn ign(p: vec2<f32>) -> f32 {
     return fract(magic.z * fract(dot(p, magic.xy)));
 }
 
+fn corner_radius(p: vec2<f32>, radii: vec4<f32>) -> f32 {
+    // radii = [top-left, top-right, bottom-right, bottom-left]
+    let left = p.x < 0.0;
+    let top = p.y < 0.0;
+    let top_r = select(radii.y, radii.x, left);
+    let bottom_r = select(radii.z, radii.w, left);
+    return select(bottom_r, top_r, top);
+}
+
 @fragment
 fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
-    let suv = clamp(
-        (in.uv - vec2<f32>(0.5)) * u_comp.inv_scale + vec2<f32>(0.5),
-        vec2<f32>(0.0),
-        vec2<f32>(1.0),
+    // Rounded-rectangle SDF: the mask and the liquid-glass edge refraction.
+    let half_size = max(u_comp.rect_size * 0.5, vec2<f32>(1.0));
+    let p = (in.uv - vec2<f32>(0.5)) * u_comp.rect_size;
+    let r = min(corner_radius(p, u_comp.radii), min(half_size.x, half_size.y));
+    let q = abs(p) - half_size + vec2<f32>(r);
+    let sdf = min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
+    let max_radius = max(
+        max(u_comp.radii.x, u_comp.radii.y),
+        max(u_comp.radii.z, u_comp.radii.w),
     );
-    let sharp = textureSample(u_sharp, u_sampler, suv).rgb;
-    let blurred = textureSample(u_blurred, u_sampler, suv).rgb;
+
+    // Zoom around the center, then remap into the optional dock/detail crop.
+    let zoomed = (in.uv - vec2<f32>(0.5)) * u_comp.inv_scale + vec2<f32>(0.5);
+    var suv = zoomed;
+    if (u_comp.use_crop != 0u) {
+        suv = u_comp.crop_min + zoomed * u_comp.crop_size;
+    }
+
+    // Liquid-glass edge refraction: bend the backdrop toward the rim.
+    if (u_comp.glass != 0u) {
+        let edge = smoothstep(7.0, 0.0, abs(sdf));
+        let dir = normalize(p + vec2<f32>(0.0001, 0.0001));
+        suv = suv + dir * edge * 0.0035;
+    }
+
+    let suv_c = clamp(suv, vec2<f32>(0.0), vec2<f32>(1.0));
+    let sharp = textureSample(u_sharp, u_sampler, suv_c).rgb;
+    let blurred = textureSample(u_blurred, u_sampler, suv_c).rgb;
     var col = mix(sharp, blurred, u_comp.blur_t);
 
     let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
     col = max(vec3<f32>(0.0), mix(vec3<f32>(luma), col, u_comp.saturation));
     col = mix(col, u_comp.scrim_rgb, u_comp.scrim_alpha);
+
+    if (u_comp.glass != 0u) {
+        // Lifted vertical body: reads as glass even over a flat desktop while
+        // still letting the blurred backdrop show through.
+        let v = clamp(in.uv.y, 0.0, 1.0);
+        let body = mix(
+            vec3<f32>(0.18, 0.19, 0.22),
+            vec3<f32>(0.045, 0.047, 0.058),
+            smoothstep(0.0, 1.0, v),
+        );
+        col = mix(col, body, 0.45);
+        // Specular top band, faint bottom bounce and a bright inner rim.
+        col = col + vec3<f32>(smoothstep(0.22, 0.0, v) * 0.22);
+        col = col + vec3<f32>(smoothstep(0.90, 1.0, v) * 0.04);
+        col = col + vec3<f32>(smoothstep(2.0, 0.0, abs(sdf)) * 0.06);
+        // Frosted grain.
+        let grain = ign(in.pos.xy * 1.6180339) - 0.5;
+        col = col + vec3<f32>(grain * 0.012);
+    }
 
     let n = ign(in.pos.xy) - 0.5;
     let dither_amp = select(
@@ -234,7 +450,14 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     );
     col = clamp(col + n * dither_amp, vec3<f32>(0.0), vec3<f32>(1.0));
 
-    return vec4<f32>(col, u_comp.opacity);
+    // Rounded-rectangle mask keeps the glass inside the pill's continuous corners.
+    var alpha = u_comp.opacity;
+    if (max_radius > 0.0) {
+        let mask = 1.0 - smoothstep(-0.85, 0.85, sdf);
+        alpha = alpha * mask;
+    }
+
+    return vec4<f32>(col, alpha);
 }
 "#;
 
@@ -393,7 +616,7 @@ impl Pipeline for DualKawasePipeline {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(48),
+                        min_binding_size: wgpu::BufferSize::new(96),
                     },
                     count: None,
                 },
@@ -454,7 +677,7 @@ impl Pipeline for DualKawasePipeline {
 
         let composite_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("penguimde.blur.composite_uniform"),
-            size: 48,
+            size: 96,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -489,12 +712,7 @@ impl Pipeline for DualKawasePipeline {
 }
 
 impl DualKawasePipeline {
-    fn build_pyramid(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        frame: &BackdropFrame,
-    ) {
+    fn build_pyramid(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &BackdropFrame) {
         let w = frame.width.max(1);
         let h = frame.height.max(1);
         let expected_min = (frame.stride as usize).saturating_mul(h as usize);
@@ -657,14 +875,68 @@ impl DualKawasePipeline {
 
         let y_flag = u32::from(frame.y_invert);
         // 4 downsamples (full -> 1/2 -> 1/4 -> 1/8 -> 1/16)
-        run_pass(&mut encoder, &self.downsample_pipeline, &src_view, &mip1_view, w, h, 0.75, y_flag);
-        run_pass(&mut encoder, &self.downsample_pipeline, &mip1_view, &mip2_view, w1, h1, 1.25, 0);
-        run_pass(&mut encoder, &self.downsample_pipeline, &mip2_view, &mip3_view, w2, h2, 1.25, 0);
-        run_pass(&mut encoder, &self.downsample_pipeline, &mip3_view, &mip4_view, w3, h3, 1.25, 0);
+        run_pass(
+            &mut encoder,
+            &self.downsample_pipeline,
+            &src_view,
+            &mip1_view,
+            w,
+            h,
+            0.75,
+            y_flag,
+        );
+        run_pass(
+            &mut encoder,
+            &self.downsample_pipeline,
+            &mip1_view,
+            &mip2_view,
+            w1,
+            h1,
+            1.25,
+            0,
+        );
+        run_pass(
+            &mut encoder,
+            &self.downsample_pipeline,
+            &mip2_view,
+            &mip3_view,
+            w2,
+            h2,
+            1.25,
+            0,
+        );
+        run_pass(
+            &mut encoder,
+            &self.downsample_pipeline,
+            &mip3_view,
+            &mip4_view,
+            w3,
+            h3,
+            1.25,
+            0,
+        );
 
         // 2 upsamples (1/16 -> 1/8 -> 1/4) for silky macOS Launchpad frost
-        run_pass(&mut encoder, &self.upsample_pipeline, &mip4_view, &up3_view, w4, h4, 1.25, 0);
-        run_pass(&mut encoder, &self.upsample_pipeline, &up3_view, &up2_view, w3, h3, 1.25, 0);
+        run_pass(
+            &mut encoder,
+            &self.upsample_pipeline,
+            &mip4_view,
+            &up3_view,
+            w4,
+            h4,
+            1.25,
+            0,
+        );
+        run_pass(
+            &mut encoder,
+            &self.upsample_pipeline,
+            &up3_view,
+            &up2_view,
+            w3,
+            h3,
+            1.25,
+            0,
+        );
 
         queue.submit([encoder.finish()]);
 
@@ -709,7 +981,7 @@ impl Primitive for BackdropBlurPrimitive {
         pipeline: &mut Self::Pipeline,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        _bounds: &Rectangle,
+        bounds: &Rectangle,
         _viewport: &Viewport,
     ) {
         pipeline.used_this_frame = true;
@@ -736,6 +1008,14 @@ impl Primitive for BackdropBlurPrimitive {
         };
 
         let inv_scale = 1.0 / self.config.scale.clamp(1.0, 2.0);
+        let crop = self.config.crop.map(|c| {
+            [
+                c[0].clamp(0.0, 1.0),
+                c[1].clamp(0.0, 1.0),
+                c[2].clamp(0.0, 1.0),
+                c[3].clamp(0.0, 1.0),
+            ]
+        });
         let bytes = pack_composite_uniform(
             scrim_rgb,
             self.config.scrim_alpha.clamp(0.0, 1.0),
@@ -744,6 +1024,10 @@ impl Primitive for BackdropBlurPrimitive {
             inv_scale,
             self.config.saturation.clamp(0.0, 2.0),
             u32::from(is_srgb),
+            crop,
+            [bounds.width.max(1.0), bounds.height.max(1.0)],
+            self.config.border_radius,
+            self.config.glass,
         );
         queue.write_buffer(&pipeline.composite_uniform_buf, 0, &bytes);
     }
@@ -769,6 +1053,7 @@ fn pack_kawase_uniform(tx: f32, ty: f32, offset: f32, flags: u32) -> [u8; 16] {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline]
 fn pack_composite_uniform(
     scrim_rgb: [f32; 3],
@@ -778,8 +1063,12 @@ fn pack_composite_uniform(
     inv_scale: f32,
     saturation: f32,
     is_srgb: u32,
-) -> [u8; 48] {
-    let mut out = [0u8; 48];
+    crop: Option<[f32; 4]>,
+    rect_size: [f32; 2],
+    radii: [f32; 4],
+    glass: bool,
+) -> [u8; 96] {
+    let mut out = [0u8; 96];
     out[0..4].copy_from_slice(&scrim_rgb[0].to_ne_bytes());
     out[4..8].copy_from_slice(&scrim_rgb[1].to_ne_bytes());
     out[8..12].copy_from_slice(&scrim_rgb[2].to_ne_bytes());
@@ -789,6 +1078,20 @@ fn pack_composite_uniform(
     out[24..28].copy_from_slice(&inv_scale.to_ne_bytes());
     out[28..32].copy_from_slice(&saturation.to_ne_bytes());
     out[32..36].copy_from_slice(&is_srgb.to_ne_bytes());
+    out[36..40].copy_from_slice(&u32::from(crop.is_some()).to_ne_bytes());
+    if let Some(c) = crop {
+        out[40..44].copy_from_slice(&c[0].to_ne_bytes());
+        out[44..48].copy_from_slice(&c[1].to_ne_bytes());
+        out[48..52].copy_from_slice(&c[2].to_ne_bytes());
+        out[52..56].copy_from_slice(&c[3].to_ne_bytes());
+    }
+    out[56..60].copy_from_slice(&rect_size[0].to_ne_bytes());
+    out[60..64].copy_from_slice(&rect_size[1].to_ne_bytes());
+    out[64..68].copy_from_slice(&radii[0].to_ne_bytes());
+    out[68..72].copy_from_slice(&radii[1].to_ne_bytes());
+    out[72..76].copy_from_slice(&radii[2].to_ne_bytes());
+    out[76..80].copy_from_slice(&radii[3].to_ne_bytes());
+    out[80..84].copy_from_slice(&u32::from(glass).to_ne_bytes());
     out
 }
 
@@ -804,11 +1107,32 @@ mod tests {
         assert_eq!(f32::from_ne_bytes(k[8..12].try_into().unwrap()), 1.25);
         assert_eq!(u32::from_ne_bytes(k[12..16].try_into().unwrap()), 3);
 
-        let c = pack_composite_uniform([0.1, 0.2, 0.3], 0.48, 0.75, 0.96, 0.95, 1.14, 1);
+        let c = pack_composite_uniform(
+            [0.1, 0.2, 0.3],
+            0.48,
+            0.75,
+            0.96,
+            0.95,
+            1.14,
+            1,
+            Some([0.25, 0.5, 0.5, 0.25]),
+            [640.0, 120.0],
+            [26.0, 24.0, 22.0, 20.0],
+            true,
+        );
         assert_eq!(f32::from_ne_bytes(c[0..4].try_into().unwrap()), 0.1);
         assert_eq!(f32::from_ne_bytes(c[12..16].try_into().unwrap()), 0.48);
         assert_eq!(f32::from_ne_bytes(c[16..20].try_into().unwrap()), 0.75);
         assert_eq!(f32::from_ne_bytes(c[24..28].try_into().unwrap()), 0.95);
         assert_eq!(u32::from_ne_bytes(c[32..36].try_into().unwrap()), 1);
+        assert_eq!(u32::from_ne_bytes(c[36..40].try_into().unwrap()), 1);
+        assert_eq!(f32::from_ne_bytes(c[40..44].try_into().unwrap()), 0.25);
+        assert_eq!(f32::from_ne_bytes(c[48..52].try_into().unwrap()), 0.5);
+        assert_eq!(f32::from_ne_bytes(c[56..60].try_into().unwrap()), 640.0);
+        assert_eq!(f32::from_ne_bytes(c[64..68].try_into().unwrap()), 26.0);
+        assert_eq!(f32::from_ne_bytes(c[68..72].try_into().unwrap()), 24.0);
+        assert_eq!(f32::from_ne_bytes(c[76..80].try_into().unwrap()), 20.0);
+        assert_eq!(u32::from_ne_bytes(c[80..84].try_into().unwrap()), 1);
+        assert_eq!(std::mem::size_of_val(&c), 96);
     }
 }

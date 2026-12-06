@@ -46,7 +46,10 @@ pub fn truncate_label_compact(name: &str, max_chars: usize) -> (CompactString, b
     let mut chars = name.chars();
     let collected: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {
-        let mut trimmed: String = collected.chars().take(max_chars.saturating_sub(1)).collect();
+        let mut trimmed: String = collected
+            .chars()
+            .take(max_chars.saturating_sub(1))
+            .collect();
         trimmed.push('…');
         (CompactString::from(trimmed), true)
     } else {
@@ -398,23 +401,16 @@ fn resolve_icon(
     let resolved = if !icon_name.is_empty() && direct_path.is_absolute() && direct_path.exists() {
         Some(direct_path.to_path_buf())
     } else {
-        let candidates = [
-            icon_name.trim(),
-            app_id.trim(),
-            app_name.trim(),
-        ];
-        candidates
-            .iter()
-            .filter(|c| !c.is_empty())
-            .find_map(|c| {
-                let lower = to_ascii_lower_cow(c);
-                index.get(lower.as_ref()).cloned().or_else(|| {
-                    lower
-                        .rsplit('.')
-                        .next()
-                        .and_then(|short| index.get(short).cloned())
-                })
+        let candidates = [icon_name.trim(), app_id.trim(), app_name.trim()];
+        candidates.iter().filter(|c| !c.is_empty()).find_map(|c| {
+            let lower = to_ascii_lower_cow(c);
+            index.get(lower.as_ref()).cloned().or_else(|| {
+                lower
+                    .rsplit('.')
+                    .next()
+                    .and_then(|short| index.get(short).cloned())
             })
+        })
     };
 
     if let Some(path) = resolved
@@ -457,10 +453,8 @@ fn load_svg_icon_sync(path: &Path) -> Option<image::Handle> {
     let w = (size.width() * fit).round().clamp(1.0, TARGET) as u32;
     let h = (size.height() * fit).round().clamp(1.0, TARGET) as u32;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
-    let transform = resvg::tiny_skia::Transform::from_scale(
-        w as f32 / size.width(),
-        h as f32 / size.height(),
-    );
+    let transform =
+        resvg::tiny_skia::Transform::from_scale(w as f32 / size.width(), h as f32 / size.height());
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     let mut rgba = pixmap.take();
     // tiny_skia outputs premultiplied alpha, whereas iced_wgpu's raster image pipeline blends straight RGBA.

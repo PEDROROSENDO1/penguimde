@@ -8,18 +8,18 @@ use penguimde_core::theme::ThemeTokens;
 use penguimde_ui::animation::SpringValue;
 use penguimde_ui::components::{context_menu_item, divider, with_tooltip};
 use penguimde_ui::fonts::bold_font;
+use penguimde_ui::glass::{LiquidGlassStyle, liquid_glass};
 use penguimde_ui::icons::{self, icon};
 use penguimde_ui::motion_box;
 use penguimde_ui::theme::{
-    MAC_BORDER_HAIRLINE, MAC_SURFACE_CARD, MAC_SURFACE_HOVER, MAC_TEXT_DESCRIPTION,
-    MAC_TEXT_MUTED, MAC_TEXT_PRIMARY, dock_item_button, dock_surface, popover_surface,
+    MAC_BLUE_NORMAL, MAC_BORDER_HAIRLINE, MAC_TEXT_DESCRIPTION, MAC_TEXT_MUTED, MAC_TEXT_PRIMARY,
+    dock_item_button, liquid_glass_surface, popover_surface,
 };
 use std::collections::HashSet;
 use std::time::Instant;
 
 const MAX_BOUNCE_PX: f32 = 14.0;
 const MAX_HOVER_LIFT_PX: f32 = 12.0;
-pub const DEFAULT_PINNED: [&str; 4] = ["foot", "firefox", "penguimde-files", "penguimde-settings"];
 
 pub fn desired_height(config: &PenguinConfig) -> u32 {
     let icon_size = config.dock.icon_size.clamp(36, 54);
@@ -27,41 +27,40 @@ pub fn desired_height(config: &PenguinConfig) -> u32 {
     icon_size + 72
 }
 
+/// Exact width of the floating pill's contents (icons, separators, spacing and
+/// the pill's own horizontal padding). The surface is `PILL_SIDE_MARGIN` wider
+/// on each side so the drop shadow has room; the compositor blur region uses
+/// those same margins as insets so it matches the pill exactly.
+fn pill_content_width(config: &PenguinConfig, wm: &WmSnapshot) -> f32 {
+    let icon = config.dock.icon_size.clamp(36, 54) as f32;
+    let pinned = pinned_count(config);
+    let unpinned = count_running_unpinned(config, wm);
+    let buttons = 1 + pinned + unpinned;
+    let separators = 1 + usize::from(unpinned > 0);
+    let children = buttons + separators;
+    (buttons as f32) * (icon + 4.0)
+        + (separators as f32) * 5.0
+        + 9.0 * (children.saturating_sub(1) as f32)
+        + 24.0
+}
+
+/// Horizontal room on each side of the pill for its drop shadow and for the
+/// compositor's rounded blur region.
+pub const PILL_SIDE_MARGIN: f32 = 24.0;
+
 pub fn desired_width(config: &PenguinConfig, wm: &WmSnapshot) -> u32 {
-    let pinned_count = pinned_count(config);
-    let extra_running = count_running_unpinned(config, wm);
-    let total_items = 1 + pinned_count + extra_running;
-    let sep = 18 + if extra_running > 0 { 18 } else { 0 };
-    // Icon size + button padding (8px) + uniform 9px spacing between items
-    let item_slot = config.dock.icon_size.clamp(36, 54) + 18;
-    ((total_items as u32) * item_slot + 32 + sep).max(240)
+    (pill_content_width(config, wm) + PILL_SIDE_MARGIN * 2.0)
+        .max(240.0)
+        .round() as u32
 }
 
 #[inline]
 fn pinned_count(config: &PenguinConfig) -> usize {
-    if config.dock.pinned_apps.is_empty() {
-        DEFAULT_PINNED.len()
-    } else {
-        config.dock.pinned_apps.len()
-    }
+    config.dock.pinned_apps.len()
 }
 
 fn pinned_iter(config: &PenguinConfig) -> impl Iterator<Item = &str> {
-    let use_default = config.dock.pinned_apps.is_empty();
-    let slice = if use_default {
-        &[][..]
-    } else {
-        &config.dock.pinned_apps[..]
-    };
-    let fallback = if use_default {
-        &DEFAULT_PINNED[..]
-    } else {
-        &[][..]
-    };
-    slice
-        .iter()
-        .map(String::as_str)
-        .chain(fallback.iter().copied())
+    config.dock.pinned_apps.iter().map(String::as_str)
 }
 
 #[inline]
@@ -88,7 +87,9 @@ fn count_running_unpinned(config: &PenguinConfig, wm: &WmSnapshot) -> usize {
     for w in &wm.windows {
         if w.app_id.is_empty()
             || pinned_iter(config).any(|p| app_id_matches(&w.app_id, p))
-            || seen[..count].iter().any(|s| s.eq_ignore_ascii_case(&w.app_id))
+            || seen[..count]
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&w.app_id))
         {
             continue;
         }
@@ -132,6 +133,7 @@ pub fn view(
     reveal: f32,
     hover_anims: &[SpringValue],
     show_tooltips: bool,
+    drop_hover: bool,
 ) -> Element<'static, Message> {
     let reveal = reveal.clamp(0.0, 1.0);
     if hidden && reveal <= 0.005 {
@@ -151,9 +153,9 @@ pub fn view(
         DockTile {
             tile_content: icon(icons::grid_apps(), ((icon_size - 4.0) * 0.50).round()).into(),
             tile_bg: if overlay_role == Some(SurfaceRole::Launchpad) {
-                MAC_SURFACE_HOVER
+                Color::from_rgba(1.0, 1.0, 1.0, 0.16)
             } else {
-                MAC_SURFACE_CARD
+                Color::TRANSPARENT
             },
             label: "Launchpad".to_string(),
             icon_size,
@@ -186,7 +188,10 @@ pub fn view(
     let mut matched_ids = HashSet::new();
     let mut slot_idx = 1usize;
     for (p_idx, app_key) in pinned_iter(config).enumerate() {
-        let running = wm.windows.iter().find(|w| app_id_matches(&w.app_id, app_key));
+        let running = wm
+            .windows
+            .iter()
+            .find(|w| app_id_matches(&w.app_id, app_key));
         if let Some(w) = running {
             matched_ids.insert(w.app_id.to_lowercase());
         }
@@ -212,7 +217,8 @@ pub fn view(
             }
         };
 
-        let hover_lift = hover_anims.get(slot_idx).map(|a| a.value).unwrap_or(0.0) * MAX_HOVER_LIFT_PX;
+        let hover_lift =
+            hover_anims.get(slot_idx).map(|a| a.value).unwrap_or(0.0) * MAX_HOVER_LIFT_PX;
         let bounce = if running.is_some() {
             hover_lift
         } else {
@@ -265,18 +271,14 @@ pub fn view(
             items = items.push(dock_separator(tokens, icon_size));
         }
         let desktop_app = apps.find_by_app_id(&w.app_id);
-        let label = desktop_app
-            .map(|a| a.name.to_string())
-            .unwrap_or_else(|| {
-                if !w.title.is_empty() {
-                    w.title.chars().take(24).collect()
-                } else {
-                    pretty_app_name(&w.app_id)
-                }
-            });
-        let exec_cmd = desktop_app
-            .map(|a| a.exec.to_string())
-            .unwrap_or_default();
+        let label = desktop_app.map(|a| a.name.to_string()).unwrap_or_else(|| {
+            if !w.title.is_empty() {
+                w.title.chars().take(24).collect()
+            } else {
+                pretty_app_name(&w.app_id)
+            }
+        });
+        let exec_cmd = desktop_app.map(|a| a.exec.to_string()).unwrap_or_default();
         let icon_handle = desktop_app
             .map(|a| a.icon.clone())
             .unwrap_or_else(|| IconHandle::glyph_from(&w.app_id, 'W'));
@@ -295,7 +297,8 @@ pub fn view(
         };
         let cur_slot = slot_idx;
         slot_idx += 1;
-        let hover_lift = hover_anims.get(cur_slot).map(|a| a.value).unwrap_or(0.0) * MAX_HOVER_LIFT_PX;
+        let hover_lift =
+            hover_anims.get(cur_slot).map(|a| a.value).unwrap_or(0.0) * MAX_HOVER_LIFT_PX;
 
         let btn = dock_app_tile(
             tokens,
@@ -319,9 +322,25 @@ pub fn view(
         }
     }
 
-    // Floating pill translated as a single rigid unit via GPU MotionBox so contents never shrink or squish.
-    let pill_style = dock_surface(tokens);
-    let dock_pill = container(items)
+    // The pill is exactly the surface minus the side margins, so the
+    // compositor's rounded blur region (layer rule: blur-insets = [27, 24, 10, 24])
+    // lines up with it pixel-for-pixel.
+    let pill_width = (desired_width(config, wm) as f32 - PILL_SIDE_MARGIN * 2.0).max(1.0);
+    let mut pill_style = liquid_glass_surface(tokens);
+    if drop_hover {
+        pill_style.background = Some(Background::Color(Color::from_rgba(0.05, 0.05, 0.07, 0.38)));
+        pill_style.border.color = MAC_BLUE_NORMAL;
+        pill_style.border.width = 2.0;
+    }
+
+    // No client-side blur texture here: the real backdrop blur comes from the
+    // compositor (ext-background-effect-v1 via the `penguimde-dock` layer rule),
+    // which can see the windows/wallpaper behind this layer surface. On top of
+    // it, the Liquid Glass shader paints the dark material: body gradient,
+    // specular band, rim, chromatic fringe and grain.
+    let glass_content = container(items)
+        .width(Length::Fixed(pill_width))
+        .align_x(Alignment::Center)
         .padding(Padding {
             top: 2.0,
             bottom: 8.0,
@@ -329,6 +348,19 @@ pub fn view(
             right: 12.0,
         })
         .style(move |_| pill_style);
+
+    let glass_material = liquid_glass(LiquidGlassStyle {
+        border_radius: [26.0; 4],
+        tint: Color::from_rgb8(42, 42, 50),
+        tint_alpha: 0.55,
+        rim_alpha: 0.10,
+        specular_alpha: 0.06,
+        grain: 0.008,
+    });
+
+    let mut pill_stack = stack![glass_content];
+    pill_stack = pill_stack.push_under(glass_material);
+    let dock_pill: Element<'static, Message> = pill_stack.into();
 
     let slide_distance = icon_size + 52.0;
     let slide_y = ((1.0 - reveal) * slide_distance).round();
@@ -429,14 +461,14 @@ fn dock_app_tile(
 ) -> Element<'static, Message> {
     let tile_size = icon_size - 4.0;
     let tile_bg = if focused {
-        Color::from_rgba(1.0, 1.0, 1.0, 0.07)
+        Color::from_rgba(1.0, 1.0, 1.0, 0.13)
     } else {
-        Color::from_rgba(1.0, 1.0, 1.0, 0.02)
+        Color::TRANSPARENT
     };
     dock_tile_button(
         tokens,
         DockTile {
-            tile_content: app_icon(&icon_handle, tile_size - 6.0, tokens),
+            tile_content: app_icon(&icon_handle, tile_size - 3.0, tokens),
             tile_bg,
             label,
             icon_size,
@@ -457,6 +489,12 @@ fn dock_tile_button(
     let tile_size = tile.icon_size - 4.0;
     let btn_size = tile_size + 8.0;
     let tile_bg = tile.tile_bg;
+    let show_tile = tile_bg.a > 0.01;
+    let (tile_border, tile_border_width) = if show_tile {
+        (Color::from_rgba(1.0, 1.0, 1.0, 0.18), 1.0)
+    } else {
+        (Color::TRANSPARENT, 0.0)
+    };
 
     let icon_tile = container(tile.tile_content)
         .width(Length::Fixed(tile_size))
@@ -464,11 +502,15 @@ fn dock_tile_button(
         .align_x(Alignment::Center)
         .align_y(Alignment::Center)
         .style(move |_| container::Style {
-            background: Some(Background::Color(tile_bg)),
+            background: if show_tile {
+                Some(Background::Color(tile_bg))
+            } else {
+                None
+            },
             border: Border {
-                color: MAC_BORDER_HAIRLINE,
-                width: 1.0,
-                radius: 11.0.into(),
+                color: tile_border,
+                width: tile_border_width,
+                radius: 14.0.into(),
             },
             snap: true,
             ..Default::default()
@@ -518,8 +560,7 @@ pub fn context_menu_view<'a>(
     let total = target.total_slots.max(1) as f32;
     let frac = (target.slot_index as f32 + 0.5) / total;
     let surf_w = surface_width.max(240) as f32;
-    let left_pad = (frac * surf_w - menu_w * 0.5)
-        .clamp(4.0, (surf_w - menu_w - 4.0).max(4.0));
+    let left_pad = (frac * surf_w - menu_w * 0.5).clamp(4.0, (surf_w - menu_w - 4.0).max(4.0));
 
     let mut rows = column![
         container(
@@ -574,14 +615,14 @@ pub fn context_menu_view<'a>(
         if target.pinned_index.is_some() {
             rows = rows.push(context_menu_item(
                 tokens,
-                "Remover dos Favoritos",
+                "Remover da Dock",
                 true,
                 Message::UnpinApp(target.app_id.clone()),
             ));
         } else {
             rows = rows.push(context_menu_item(
                 tokens,
-                "Adicionar aos Favoritos",
+                "Adicionar à Dock",
                 false,
                 Message::PinApp(target.app_id.clone()),
             ));

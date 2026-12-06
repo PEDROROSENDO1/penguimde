@@ -1,13 +1,10 @@
 use crate::system::apps::AppIndexer;
-use crate::ui::{
-    LauncherContextTarget, Message, app_icon_borrowed_with_opacity, rasterize_ui_svg,
-};
+use crate::ui::{LauncherContextTarget, Message, app_icon_borrowed_with_opacity, rasterize_ui_svg};
 use crate::wm::OutputBounds;
 use iced::widget::text::Wrapping;
 use iced::widget::{
     Space, button, column, container, image, mouse_area, row, stack, text, text_input, tooltip,
 };
-use std::sync::OnceLock;
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Vector};
 use penguimde_core::config::PenguinConfig;
 use penguimde_core::theme::ThemeTokens;
@@ -15,11 +12,12 @@ use penguimde_ui::animation::{ease_out_cubic, lerp, smoothstep, stagger_progress
 use penguimde_ui::components::{context_menu_item, divider, with_tooltip};
 use penguimde_ui::fonts::{bold_font, ui_font};
 use penguimde_ui::icons;
-use penguimde_ui::{BackdropBlurConfig, BackdropFrame, backdrop_blur, motion_box};
 use penguimde_ui::theme::{
-    MAC_TEXT_MUTED, MAC_TEXT_PRIMARY, launchpad_search_input, popover_surface, with_alpha,
-    with_surface_alpha,
+    MAC_BLUE_NORMAL, MAC_TEXT_MUTED, MAC_TEXT_PRIMARY, launchpad_search_input, popover_surface,
+    with_alpha, with_surface_alpha,
 };
+use penguimde_ui::{BackdropBlurConfig, BackdropFrame, backdrop_blur, motion_box};
+use std::sync::OnceLock;
 
 pub const COLS: usize = 7;
 pub const ROWS: usize = 5;
@@ -27,34 +25,54 @@ pub const PER_PAGE: usize = COLS * ROWS;
 
 pub const SEARCH_INPUT_ID: &str = "penguimde_launchpad_search";
 
+/// Whether the dock already holds `app_id`, matching like the dock itself
+/// (case-insensitively, with or without a `.desktop` suffix, and a pinned key
+/// may be a running window's app id rather than the desktop entry's stem).
+pub fn dock_contains(config: &PenguinConfig, app_id: &str) -> bool {
+    let wanted = app_id.trim().trim_end_matches(".desktop").to_lowercase();
+    if wanted.is_empty() {
+        return false;
+    }
+    config.dock.pinned_apps.iter().any(|p| {
+        let pinned = p.trim().trim_end_matches(".desktop").to_lowercase();
+        !pinned.is_empty()
+            && (pinned == wanted || wanted.contains(&pinned) || pinned.contains(&wanted))
+    })
+}
+
 #[inline]
 fn search_icon_sm() -> image::Handle {
     static H: OnceLock<image::Handle> = OnceLock::new();
-    H.get_or_init(|| rasterize_ui_svg(icons::search(), 28)).clone()
+    H.get_or_init(|| rasterize_ui_svg(icons::search(), 28))
+        .clone()
 }
 
 #[inline]
 fn search_icon_lg() -> image::Handle {
     static H: OnceLock<image::Handle> = OnceLock::new();
-    H.get_or_init(|| rasterize_ui_svg(icons::search(), 68)).clone()
+    H.get_or_init(|| rasterize_ui_svg(icons::search(), 68))
+        .clone()
 }
 
 #[inline]
 fn close_icon_sm() -> image::Handle {
     static H: OnceLock<image::Handle> = OnceLock::new();
-    H.get_or_init(|| rasterize_ui_svg(icons::close(), 22)).clone()
+    H.get_or_init(|| rasterize_ui_svg(icons::close(), 22))
+        .clone()
 }
 
 #[inline]
 fn chevron_left_icon() -> image::Handle {
     static H: OnceLock<image::Handle> = OnceLock::new();
-    H.get_or_init(|| rasterize_ui_svg(icons::chevron_left(), 26)).clone()
+    H.get_or_init(|| rasterize_ui_svg(icons::chevron_left(), 26))
+        .clone()
 }
 
 #[inline]
 fn chevron_right_icon() -> image::Handle {
     static H: OnceLock<image::Handle> = OnceLock::new();
-    H.get_or_init(|| rasterize_ui_svg(icons::chevron_right(), 26)).clone()
+    H.get_or_init(|| rasterize_ui_svg(icons::chevron_right(), 26))
+        .clone()
 }
 
 /// Pre-calculated 4-stage Gaussian-approximated blur pyramid of the wallpaper
@@ -291,6 +309,15 @@ impl GridMetrics {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct LauncherDragState {
+    pub app_idx: usize,
+    pub press_origin: Option<iced::Point>,
+    pub cursor: Option<iced::Point>,
+    pub is_dragging: bool,
+    pub over_dock: bool,
+}
+
 pub struct LauncherViewProps<'a> {
     pub tokens: &'a ThemeTokens,
     pub config: &'a PenguinConfig,
@@ -307,6 +334,7 @@ pub struct LauncherViewProps<'a> {
     pub hover_prev_anim: f32,
     pub ctx_menu: Option<&'a LauncherContextTarget>,
     pub ctx_anim: f32,
+    pub drag: Option<&'a LauncherDragState>,
     pub live_backdrop: Option<&'a BackdropFrame>,
     pub blur_pyramid: &'a LaunchpadBlurPyramid,
     pub anim_value: f32,
@@ -332,6 +360,7 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
         hover_prev_anim,
         ctx_menu,
         ctx_anim,
+        drag,
         live_backdrop,
         blur_pyramid,
         anim_value,
@@ -598,7 +627,7 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
                         .wrapping(Wrapping::None)
                         .color(Color::from_rgba(1.0, 1.0, 1.0, 0.92 * row_alpha));
 
-                    let tile_btn = button(
+                    let tile_content = container(
                         column![icon_animated, label_widget]
                             .spacing(4.0)
                             .align_x(Alignment::Center)
@@ -607,25 +636,28 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
                     .width(Length::Fixed(metrics.tile_w))
                     .height(Length::Fixed(metrics.tile_h))
                     .padding(4)
-                    .on_press(Message::LaunchAppIndex(app_idx))
-                    .style(move |_, _| button::Style {
-                        background: None,
-                        text_color: MAC_TEXT_PRIMARY,
-                        ..Default::default()
-                    });
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center);
 
                     let tile_with_tip: Element<'a, Message> = if app.label_truncated
                         && !is_animating
                         && !is_sliding
                         && hover_idx == Some(global_match_pos)
                     {
-                        with_tooltip(tokens, tile_btn, app.name.as_str(), tooltip::Position::Bottom)
+                        with_tooltip(
+                            tokens,
+                            tile_content,
+                            app.name.as_str(),
+                            tooltip::Position::Bottom,
+                        )
                     } else {
-                        tile_btn.into()
+                        tile_content.into()
                     };
 
                     r = r.push(
                         mouse_area(tile_with_tip)
+                            .on_press(Message::LauncherItemPress(app_idx))
+                            .interaction(iced::mouse::Interaction::Pointer)
                             .on_enter(Message::LauncherItemEnter(global_match_pos))
                             .on_exit(Message::LauncherItemExit(global_match_pos))
                             .on_right_press(Message::OpenLauncherContextMenuAt {
@@ -727,8 +759,9 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
             ));
         }
 
-        let pager_pill: Element<'a, Message> =
-            mouse_area(container(dots_row).padding([2, 8])).on_press(Message::Noop).into();
+        let pager_pill: Element<'a, Message> = mouse_area(container(dots_row).padding([2, 8]))
+            .on_press(Message::Noop)
+            .into();
         if is_animating {
             let pager_dy = ((1.0 - bg_p) * 10.0).round();
             motion_box(pager_pill)
@@ -769,16 +802,23 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
     .on_scroll(Message::LauncherScroll)
     .on_press(Message::CloseOverlay);
 
-    // 4. Context menu (if open) composed above the content layer
-    let foreground: Element<'a, Message> = if let Some(target) = ctx_menu {
+    // 4. Context menu, drag ghost and dock drop hint composed above the content layer
+    let out_w = if output.width > 0 {
+        output.width as f32
+    } else {
+        1920.0
+    };
+    let out_h = if output.height > 0 {
+        output.height as f32
+    } else {
+        1080.0
+    };
+    let mut foreground_layers = stack![content_layer];
+
+    if let Some(target) = ctx_menu {
         // Context menu accurately anchored to the clicked tile and spring-animated
         let ctx_p = (ctx_anim.clamp(0.0, 1.0) * content_alpha).clamp(0.0, 1.0);
-        let target_id_l = target.app_id.to_lowercase();
-        let target_name_l = target.name.to_lowercase();
-        let is_pinned = config.dock.pinned_apps.iter().any(|p| {
-            let pl = p.to_lowercase();
-            pl == target_id_l || pl == target_name_l || target_id_l.contains(&pl) || pl.contains(&target_id_l)
-        });
+        let is_pinned = dock_contains(config, &target.app_id);
 
         let mut menu_rows = column![
             container(
@@ -802,14 +842,14 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
         if is_pinned {
             menu_rows = menu_rows.push(context_menu_item(
                 tokens,
-                "Remover dos Favoritos",
+                "Remover da Dock",
                 true,
                 Message::UnpinApp(target.app_id.clone()),
             ));
         } else {
             menu_rows = menu_rows.push(context_menu_item(
                 tokens,
-                "Adicionar aos Favoritos",
+                "Adicionar à Dock",
                 false,
                 Message::PinApp(target.app_id.clone()),
             ));
@@ -825,10 +865,9 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
         .scale(lerp(0.94, 1.0, ctx_p))
         .offset(Vector::new(0.0, ((1.0 - ctx_p) * 6.0).round()));
 
-        let out_w = if output.width > 0 { output.width as f32 } else { 1920.0 };
-        let out_h = if output.height > 0 { output.height as f32 } else { 1080.0 };
         let grid_left = (out_w - metrics.grid_w) * 0.5;
-        let available_h = (out_h - metrics.top_pad - metrics.bottom_pad - 38.0 - 24.0 - 24.0).max(metrics.grid_h);
+        let available_h =
+            (out_h - metrics.top_pad - metrics.bottom_pad - 38.0 - 24.0 - 24.0).max(metrics.grid_h);
         let grid_top = metrics.top_pad + 38.0 + 12.0 + (available_h - metrics.grid_h) * 0.5;
         let tile_x = grid_left + target.col as f32 * (metrics.tile_w + metrics.col_gap);
         let tile_y = grid_top + target.row as f32 * (metrics.tile_h + metrics.row_gap);
@@ -854,10 +893,85 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
         )
         .on_press(Message::CloseLauncherContextMenu);
 
-        stack![content_layer, ctx_overlay].into()
-    } else {
-        content_layer.into()
-    };
+        foreground_layers = foreground_layers.push(ctx_overlay);
+    }
+
+    if let Some(drag) = drag
+        && drag.is_dragging
+    {
+        if drag.over_dock {
+            let dock_lift = config.dock.icon_size.clamp(36, 54) as f32 + 52.0;
+            let hint = container(
+                text("Solte para adicionar à Dock")
+                    .size(12.5)
+                    .font(bold_font(tokens))
+                    .color(MAC_TEXT_PRIMARY),
+            )
+            .padding([8, 14])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color::from_rgba(0.05, 0.05, 0.07, 0.88))),
+                border: Border {
+                    color: with_alpha(MAC_BLUE_NORMAL, 0.72),
+                    width: 1.0,
+                    radius: 999.0.into(),
+                },
+                ..Default::default()
+            });
+
+            let hint_layer = container(hint)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::End)
+                .padding(Padding {
+                    top: 0.0,
+                    right: 0.0,
+                    bottom: dock_lift,
+                    left: 0.0,
+                });
+            foreground_layers = foreground_layers.push(hint_layer);
+        } else if let (Some(cursor), Some(app)) = (drag.cursor, apps.apps.get(drag.app_idx)) {
+            let ghost_card = container(
+                column![
+                    app_icon_borrowed_with_opacity(&app.icon, 54.0, 0.96, tokens),
+                    text(app.short_label.as_str())
+                        .size(11.0)
+                        .font(ui_font(tokens))
+                        .color(Color::from_rgba(1.0, 1.0, 1.0, 0.92)),
+                ]
+                .spacing(4.0)
+                .align_x(Alignment::Center),
+            )
+            .width(Length::Fixed(94.0))
+            .height(Length::Fixed(94.0))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color::from_rgba(0.06, 0.06, 0.08, 0.82))),
+                border: Border {
+                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.18),
+                    width: 1.0,
+                    radius: 18.0.into(),
+                },
+                ..Default::default()
+            });
+
+            let ghost_left = (cursor.x - 47.0).clamp(8.0, (out_w - 102.0).max(8.0));
+            let ghost_top = (cursor.y - 118.0).clamp(8.0, (out_h - 102.0).max(8.0));
+            let ghost_layer = container(ghost_card)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(Padding {
+                    top: ghost_top,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: ghost_left,
+                });
+            foreground_layers = foreground_layers.push(ghost_layer);
+        }
+    }
+
+    let foreground: Element<'a, Message> = foreground_layers.into();
 
     // 5. GPU Dual-Kawase live desktop blur (preferred) or pre-baked wallpaper pyramid fallback
     if let Some(frame) = live_backdrop {
@@ -881,6 +995,9 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
                 scrim_color: Color::from_rgb8(10, 10, 12),
                 scrim_alpha: 0.50 * ease_out_cubic(bg_p),
                 saturation: 1.14,
+                crop: None,
+                border_radius: [0.0; 4],
+                glass: false,
             },
         );
         // Isolate all foreground quads/images/text into a clipped layer above Layer 0's shader.
@@ -888,7 +1005,11 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
     } else if bg_p < 0.01 {
         foreground
     } else {
-        let max_bg_alpha = if blur_pyramid.has_wallpaper { 0.96 } else { 0.94 };
+        let max_bg_alpha = if blur_pyramid.has_wallpaper {
+            0.96
+        } else {
+            0.94
+        };
         let target_alpha = bg_p * max_bg_alpha;
         let bg_elem: Element<'a, Message> = if !blur_pyramid.has_wallpaper {
             image(blur_pyramid.levels[0].clone())
@@ -937,7 +1058,10 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
 
         let bg_scale = lerp(1.045, 1.0, bg_p);
         let animated_bg: Element<'a, Message> = if bg_scale > 1.0005 {
-            motion_box(bg_elem).scale(bg_scale).interactive(false).into()
+            motion_box(bg_elem)
+                .scale(bg_scale)
+                .interactive(false)
+                .into()
         } else {
             bg_elem
         };

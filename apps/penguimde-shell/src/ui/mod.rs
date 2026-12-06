@@ -1,7 +1,6 @@
 pub mod control_center;
 pub mod dock;
 pub mod launcher;
-pub mod overview;
 pub mod top_bar;
 
 use crate::system::apps::IconHandle;
@@ -22,8 +21,6 @@ pub enum GlobalMenuKind {
     Window,
     Help,
     Calendar,
-    Volume,
-    Brightness,
     Battery,
 }
 
@@ -101,7 +98,6 @@ pub enum SurfaceRole {
     Dock,
     DockContextMenu,
     Launchpad,
-    Overview,
     ControlCenter,
     GlobalMenu(GlobalMenuKind),
     ConfirmModal(PowerAction),
@@ -127,17 +123,30 @@ pub enum Message {
     // Navigation & Overlays
     SwitchWorkspace(usize),
     FocusWindow(String),
-    FocusWindowOnWorkspace { id: String, workspace: Option<usize> },
+    FocusWindowOnWorkspace {
+        id: String,
+        workspace: Option<usize>,
+    },
     CloseWindow(String),
     MinimizeWindow(String),
-    MoveWindowToWorkspace { id: String, workspace: usize },
+    MoveWindowToWorkspace {
+        id: String,
+        workspace: usize,
+    },
     RunWmAction(String),
     LaunchApp(String),
     LaunchAppIndex(usize),
-    DockLaunch { key: String, exec: String },
+    DockLaunch {
+        key: String,
+        exec: String,
+    },
 
     OpenDockContextMenu(DockContextTarget),
-    OpenLauncherContextMenuAt { app_idx: usize, row: usize, col: usize },
+    OpenLauncherContextMenuAt {
+        app_idx: usize,
+        row: usize,
+        col: usize,
+    },
     CloseLauncherContextMenu,
     PinApp(String),
     UnpinApp(String),
@@ -153,8 +162,6 @@ pub enum Message {
         wallpaper: Option<std::sync::Arc<crate::system::backdrop::WallpaperBase>>,
         backdrop: penguimde_ui::BackdropFrame,
     },
-    ToggleOverview,
-    OpenOverview,
     ToggleControlCenter,
     OpenGlobalMenu(GlobalMenuKind),
     CloseOverlay,
@@ -168,21 +175,12 @@ pub enum Message {
     LauncherScroll(iced::mouse::ScrollDelta),
     LauncherItemEnter(usize),
     LauncherItemExit(usize),
-
-    // Overview
-    OverviewSelectWorkspace(usize),
-    OverviewEnterWorkspace(usize),
-    OverviewScroll(iced::mouse::ScrollDelta),
-    OverviewWinEnter(String),
-    OverviewWinExit(String),
-    OverviewDragStart {
-        id: String,
-        source_ws: usize,
+    LauncherItemPress(usize),
+    LauncherDragCursor {
+        window: iced_layershell::reexport::IcedId,
+        position: iced::Point,
     },
-    OverviewDragMove(iced::Point),
-    OverviewDragEnd,
-    OverviewDropEnter(usize),
-    OverviewDropExit(usize),
+    LauncherDragEnd,
 
     // Control Center & Hardware
     SetVolume(u32),
@@ -204,7 +202,10 @@ pub enum Message {
     WifiSelectForPassword(String),
     WifiPasswordChanged(String),
     WifiCancelPassword,
-    WifiConnect { ssid: String, password: Option<String> },
+    WifiConnect {
+        ssid: String,
+        password: Option<String>,
+    },
     WifiDisconnect(String),
     WifiForget(String),
     WifiActionDone(crate::system::hardware::WifiActionResult),
@@ -286,11 +287,7 @@ pub fn backdrop_popup<'a>(
     stack![dismiss_backdrop(), positioned].into()
 }
 
-pub fn app_icon<'a>(
-    icon: &IconHandle,
-    size: f32,
-    tokens: &ThemeTokens,
-) -> Element<'a, Message> {
+pub fn app_icon<'a>(icon: &IconHandle, size: f32, tokens: &ThemeTokens) -> Element<'a, Message> {
     app_icon_with_opacity(icon, size, 1.0, tokens)
 }
 

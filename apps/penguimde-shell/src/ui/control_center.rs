@@ -404,14 +404,11 @@ fn expandable_tile<'a>(
                     .size(12.5)
                     .font(bold_font(tokens))
                     .color(MAC_TEXT_PRIMARY),
-                text(sub)
-                    .size(11.0)
-                    .font(ui_font(tokens))
-                    .color(if active {
-                        MAC_TEXT_SECONDARY
-                    } else {
-                        MAC_TEXT_MUTED
-                    }),
+                text(sub).size(11.0).font(ui_font(tokens)).color(if active {
+                    MAC_TEXT_SECONDARY
+                } else {
+                    MAC_TEXT_MUTED
+                }),
             ]
             .spacing(1),
         ]
@@ -929,14 +926,11 @@ fn quick_tile<'a>(
                     MAC_TEXT_SECONDARY
                 }),
             Space::new().width(Length::Fill),
-            text(sub)
-                .size(11.5)
-                .font(ui_font(tokens))
-                .color(if active {
-                    MAC_TEXT_SECONDARY
-                } else {
-                    MAC_TEXT_MUTED
-                }),
+            text(sub).size(11.5).font(ui_font(tokens)).color(if active {
+                MAC_TEXT_SECONDARY
+            } else {
+                MAC_TEXT_MUTED
+            }),
         ]
         .spacing(8)
         .align_y(Alignment::Center),

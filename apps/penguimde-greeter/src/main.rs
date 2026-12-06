@@ -50,8 +50,7 @@ impl GreeterApp {
                 if self.username.trim().is_empty() {
                     self.status = "Informe seu nome de usuário.".to_string();
                 } else {
-                    self.status =
-                        format!("Autenticando sessão rpila para '{}'...", self.username);
+                    self.status = format!("Autenticando sessão rpila para '{}'...", self.username);
                     eprintln!(
                         "[penguimde-greeter] Login submit for user: {}",
                         self.username

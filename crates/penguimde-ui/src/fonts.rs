@@ -8,12 +8,8 @@ pub const GEIST_REGULAR: &[u8] = include_bytes!("../assets/fonts/Geist-Regular.t
 pub const GEIST_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Geist-SemiBold.ttf");
 
 /// Bundled font binaries to register with Iced when switching presets live (e.g. Settings).
-pub const BUNDLED_FONTS: [&[u8]; 4] = [
-    INTER_REGULAR,
-    INTER_SEMIBOLD,
-    GEIST_REGULAR,
-    GEIST_SEMIBOLD,
-];
+pub const BUNDLED_FONTS: [&[u8]; 4] =
+    [INTER_REGULAR, INTER_SEMIBOLD, GEIST_REGULAR, GEIST_SEMIBOLD];
 
 /// Returns only the Regular + Semibold font binaries for the active theme font family,
 /// avoiding unnecessary `fontdb` memory and glyph atlas overhead in runtime apps.
