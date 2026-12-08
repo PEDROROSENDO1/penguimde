@@ -1,14 +1,16 @@
-use ahash::AHashMap;
+use ahash::{AHashMap, AHasher};
 use compact_str::{CompactString, ToCompactString};
 use iced::widget::{image, svg};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use std::borrow::Cow;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone)]
 pub enum IconHandle {
@@ -64,11 +66,21 @@ struct MatcherState {
 
 pub struct AppIndexer {
     pub apps: Vec<DesktopApp>,
+    pub fingerprint: u64,
     matcher: Mutex<MatcherState>,
     all_indices: Vec<usize>,
     by_app_id: AHashMap<CompactString, usize>,
     by_wm_class: AHashMap<CompactString, usize>,
     by_name: AHashMap<CompactString, usize>,
+}
+
+impl std::fmt::Debug for AppIndexer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppIndexer")
+            .field("apps_len", &self.apps.len())
+            .field("fingerprint", &self.fingerprint)
+            .finish()
+    }
 }
 
 fn to_ascii_lower_cow(s: &str) -> Cow<'_, str> {
@@ -81,6 +93,7 @@ fn to_ascii_lower_cow(s: &str) -> Cow<'_, str> {
 
 impl AppIndexer {
     pub fn load() -> Self {
+        let fingerprint = desktop_dirs_fingerprint();
         let icon_index = build_icon_index();
         let mut apps = scan_desktop_entries(&icon_index);
         apps.sort_by(|a, b| a.name_lower.cmp(&b.name_lower));
@@ -103,6 +116,7 @@ impl AppIndexer {
 
         Self {
             apps,
+            fingerprint,
             matcher: Mutex::new(MatcherState {
                 matcher: Matcher::new(Config::DEFAULT),
                 haystack_buf: Vec::with_capacity(128),
@@ -245,15 +259,43 @@ fn is_desktop_field_code(tok: &str) -> bool {
     )
 }
 
-fn scan_desktop_entries(icon_index: &AHashMap<String, PathBuf>) -> Vec<DesktopApp> {
+fn application_dirs() -> Vec<PathBuf> {
     let mut dirs_to_scan = vec![
         PathBuf::from("/usr/share/applications"),
         PathBuf::from("/usr/local/share/applications"),
         PathBuf::from("/var/lib/flatpak/exports/share/applications"),
+        PathBuf::from("/var/lib/snapd/desktop/applications"),
     ];
     if let Some(data_dir) = dirs::data_dir() {
         dirs_to_scan.push(data_dir.join("applications"));
+        dirs_to_scan.push(data_dir.join("flatpak/exports/share/applications"));
     }
+    dirs_to_scan
+}
+
+/// Fast mtime-based fingerprint of all desktop application directories.
+/// Only performs one `stat()` per directory so periodic polling is virtually free.
+pub fn desktop_dirs_fingerprint() -> u64 {
+    let mut hasher = AHasher::default();
+    for dir in application_dirs() {
+        dir.hash(&mut hasher);
+        if let Ok(meta) = fs::metadata(&dir) {
+            true.hash(&mut hasher);
+            if let Ok(mtime) = meta.modified()
+                && let Ok(dur) = mtime.duration_since(UNIX_EPOCH)
+            {
+                dur.as_secs().hash(&mut hasher);
+                dur.subsec_nanos().hash(&mut hasher);
+            }
+        } else {
+            false.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn scan_desktop_entries(icon_index: &AHashMap<String, PathBuf>) -> Vec<DesktopApp> {
+    let dirs_to_scan = application_dirs();
 
     let per_dir: Vec<Vec<DesktopApp>> = std::thread::scope(|s| {
         let handles: Vec<_> = dirs_to_scan

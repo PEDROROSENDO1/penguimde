@@ -339,30 +339,32 @@ pub fn subscribe_hardware() -> Subscription<HardwareStatus> {
 
                 let mut sys_stream = match system_conn {
                     Some(ref conn) => {
-                        let rule = MatchRule::builder()
-                            .msg_type(MessageType::Signal)
-                            .sender("org.freedesktop.NetworkManager")
-                            .ok()
-                            .and_then(|b| b.interface("org.freedesktop.DBus.Properties").ok())
-                            .and_then(|b| b.member("PropertiesChanged").ok())
-                            .map(|b| b.build());
-                        if let Some(r) = rule {
-                            let _ = conn
-                                .call_method(
-                                    Some("org.freedesktop.DBus"),
-                                    "/org/freedesktop/DBus",
-                                    Some("org.freedesktop.DBus"),
-                                    "AddMatch",
-                                    &(r.to_string(),),
-                                )
-                                .await;
+                        for sender in ["org.freedesktop.NetworkManager", "org.freedesktop.UPower"] {
+                            let rule = MatchRule::builder()
+                                .msg_type(MessageType::Signal)
+                                .sender(sender)
+                                .ok()
+                                .and_then(|b| b.interface("org.freedesktop.DBus.Properties").ok())
+                                .and_then(|b| b.member("PropertiesChanged").ok())
+                                .map(|b| b.build());
+                            if let Some(r) = rule {
+                                let _ = conn
+                                    .call_method(
+                                        Some("org.freedesktop.DBus"),
+                                        "/org/freedesktop/DBus",
+                                        Some("org.freedesktop.DBus"),
+                                        "AddMatch",
+                                        &(r.to_string(),),
+                                    )
+                                    .await;
+                            }
                         }
                         Some(MessageStream::from(conn))
                     }
                     None => None,
                 };
 
-                let mut sysfs_tick = tokio::time::interval(Duration::from_secs(5));
+                let mut sysfs_tick = tokio::time::interval(Duration::from_secs(2));
                 sysfs_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
                 loop {
@@ -397,6 +399,7 @@ pub fn subscribe_hardware() -> Subscription<HardwareStatus> {
                                 None => std::future::pending().await,
                             }
                         } => {
+                            status.refresh_in_process();
                             if let Some(ref conn) = system_conn {
                                 let (we, ws) = query_wifi_dbus(conn).await;
                                 status.wifi_enabled = we;
@@ -1492,14 +1495,21 @@ fn get_sysfs_battery() -> Option<&'static SysfsBattery> {
                 let name = entry.file_name();
                 let name_bytes = name.as_encoded_bytes();
                 let path = entry.path();
-                if bat_dir.is_none() && name_bytes.starts_with(b"BAT") {
+                let supply_type = read_sysfs_string(&path.join("type"));
+                let is_battery = name_bytes.starts_with(b"BAT")
+                    || supply_type
+                        .as_deref()
+                        .is_some_and(|t| t.eq_ignore_ascii_case("Battery"));
+                let is_mains = name_bytes.starts_with(b"AC")
+                    || name_bytes.starts_with(b"ADP")
+                    || name_bytes.starts_with(b"mains")
+                    || name_bytes.starts_with(b"MAINS")
+                    || supply_type
+                        .as_deref()
+                        .is_some_and(|t| t.eq_ignore_ascii_case("Mains"));
+                if bat_dir.is_none() && is_battery {
                     bat_dir = Some(path);
-                } else if ac_online_path.is_none()
-                    && (name_bytes.starts_with(b"AC")
-                        || name_bytes.starts_with(b"ADP")
-                        || name_bytes.starts_with(b"mains")
-                        || name_bytes.starts_with(b"MAINS"))
-                {
+                } else if ac_online_path.is_none() && is_mains {
                     let online = path.join("online");
                     if online.exists() {
                         ac_online_path = Some(online);

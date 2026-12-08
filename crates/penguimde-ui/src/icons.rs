@@ -62,6 +62,31 @@ def_icon!(
 );
 
 def_icon!(
+    battery_low,
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><rect x="4.5" y="9.5" width="3" height="5" rx="0.5" fill="white" stroke="none"/></svg>"#
+);
+
+def_icon!(
+    battery_medium,
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><rect x="4.5" y="9.5" width="6.5" height="5" rx="0.5" fill="white" stroke="none"/></svg>"#
+);
+
+def_icon!(
+    battery_high,
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><rect x="4.5" y="9.5" width="9" height="5" rx="0.5" fill="white" stroke="none"/></svg>"#
+);
+
+def_icon!(
+    battery_full,
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><rect x="4.5" y="9.5" width="11" height="5" rx="0.5" fill="white" stroke="none"/></svg>"#
+);
+
+def_icon!(
+    battery_critical_red,
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FF453A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><rect x="4.5" y="9.5" width="2" height="5" rx="0.5" fill="#FF453A" stroke="none"/></svg>"##
+);
+
+def_icon!(
     battery_charging,
     r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7h1a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2"/><path d="M6 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h1"/><path d="m11 7-3 5h4l-3 5"/><line x1="22" x2="22" y1="11" y2="13"/></svg>"#
 );
@@ -74,6 +99,11 @@ pub fn battery_charging_green() -> &'static svg::Handle {
         )
     })
 }
+
+def_icon!(
+    battery_plugged_green,
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#34C759" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><rect x="4.5" y="9.5" width="11" height="5" rx="0.5" fill="#34C759" stroke="none"/></svg>"##
+);
 
 def_icon!(
     wifi,

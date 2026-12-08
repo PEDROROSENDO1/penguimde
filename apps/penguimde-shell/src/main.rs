@@ -608,7 +608,8 @@ impl ShellState {
                 // Reveal the dock immediately if auto-hidden; Layer::Overlay promotion runs after
                 // Launchpad's first frame maps so the dock reliably stacks on top of Launchpad.
                 let dock_sync = self.sync_dock_size();
-                (lp_settings, Task::batch([focus_task, dock_sync]))
+                let apps_refresh = self.refresh_apps_if_needed();
+                (lp_settings, Task::batch([focus_task, dock_sync, apps_refresh]))
             }
             SurfaceRole::ControlCenter => (
                 fullscreen_overlay_settings(
@@ -753,6 +754,26 @@ impl ShellState {
         self.sync_dock_size()
     }
 
+    /// Checks desktop entry directories off-thread and reloads `AppIndexer` only when mtimes change.
+    fn refresh_apps_if_needed(&self) -> Task<Message> {
+        let current_fp = self.apps.fingerprint;
+        Task::perform(
+            async move {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                std::thread::spawn(move || {
+                    let updated = if system::apps::desktop_dirs_fingerprint() != current_fp {
+                        Some(Arc::new(AppIndexer::load()))
+                    } else {
+                        None
+                    };
+                    let _ = tx.send(updated);
+                });
+                rx.await.ok().flatten()
+            },
+            Message::AppsChecked,
+        )
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::WmUpdated(snap) => {
@@ -827,6 +848,30 @@ impl ShellState {
                     )
                 }
             }
+            Message::TickApps => self.refresh_apps_if_needed(),
+            Message::AppsChecked(Some(new_apps)) => {
+                if self.launcher_drag.is_some() {
+                    return Task::none();
+                }
+                self.apps = new_apps;
+                self.launcher_matches = self.apps.search(&self.launcher_query);
+                let max_page = self.launcher_total_pages().saturating_sub(1);
+                if self.launcher_page > max_page {
+                    self.launcher_page = max_page;
+                    self.launcher_page_anim.snap_to(max_page as f32);
+                }
+                if self.launcher_matches.is_empty() {
+                    self.launcher_selected = 0;
+                } else if self.launcher_selected >= self.launcher_matches.len() {
+                    self.launcher_selected = self.launcher_matches.len() - 1;
+                }
+                self.launcher_hover_idx = None;
+                self.launcher_hover_prev = None;
+                self.launcher_ctx_target = None;
+                self.dock_rev = self.dock_rev.wrapping_add(1);
+                Task::none()
+            }
+            Message::AppsChecked(None) => Task::none(),
             Message::FrameTick { window, at } => {
                 let driver = self.overlay_id.or(self.dock_id);
                 if Some(window) != driver {
@@ -1858,11 +1903,12 @@ impl ShellState {
             Duration::from_secs(5)
         };
         let tick_sub = iced::time::every(tick_interval).map(|_| Message::TickClock);
+        let apps_sub = iced::time::every(Duration::from_secs(10)).map(|_| Message::TickApps);
         let hw_sub = hardware::subscribe_hardware().map(Message::HwUpdated);
 
         let ipc_sub = subscribe_ipc().map(Message::IpcReceived);
 
-        let mut subs = vec![wm_sub, tick_sub, hw_sub, ipc_sub];
+        let mut subs = vec![wm_sub, tick_sub, apps_sub, hw_sub, ipc_sub];
         if self.top_bar_id.is_none() {
             subs.push(iced::window::open_events().map(Message::WindowOpened));
         }
