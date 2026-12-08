@@ -1,0 +1,48 @@
+#!/bin/sh
+# ==============================================================================
+# PenguinDE greeter session for greetd
+#
+# greetd launches this script on the configured VT as the `greeter` user. The
+# script starts rpila with a dedicated minimal config and runs
+# `penguimde-greeter` as its only client.
+#
+# The inner shell's parent is pila. When the greeter exits (right after it has
+# authenticated and sent start_session), the shell asks pila to terminate, so
+# greetd sees the greeter command finish and can start the real user session.
+# ==============================================================================
+set -eu
+
+PILA_BIN="${PILA_BIN:-}"
+if [ -z "$PILA_BIN" ]; then
+    if [ -x /usr/local/bin/pila ]; then
+        PILA_BIN=/usr/local/bin/pila
+    elif command -v pila >/dev/null 2>&1; then
+        PILA_BIN=$(command -v pila)
+    elif command -v rpila >/dev/null 2>&1; then
+        PILA_BIN=$(command -v rpila)
+    else
+        echo "[penguimde-greeter-session] compositor pila não encontrado" >&2
+        exit 1
+    fi
+fi
+
+GREETER_CONFIG="${PENGUIMDE_GREETER_CONFIG:-/etc/greetd/penguimde-greeter.toml}"
+GREETER_BIN="${PENGUIMDE_GREETER_BIN:-penguimde-greeter}"
+
+# PAM normally provides XDG_RUNTIME_DIR. Fall back to a private directory if a
+# minimal greetd/PAM setup does not, so the Wayland socket can always be made.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "${XDG_RUNTIME_DIR:-}" ]; then
+    XDG_RUNTIME_DIR="${TMPDIR:-/tmp}/penguimde-greeter-runtime-$(id -u)"
+    export XDG_RUNTIME_DIR
+    mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+fi
+
+# The greeter account usually has HOME=/ and no writable cache. Give the
+# compositor and iced a private, session-scoped home under the runtime dir so
+# font/GPU caches never try to write to the root filesystem.
+HOME="$XDG_RUNTIME_DIR/penguimde-greeter"
+export HOME
+mkdir -p -m 0700 "$HOME"
+
+exec "$PILA_BIN" --config "$GREETER_CONFIG" \
+    -c "$GREETER_BIN; kill -TERM \"\$PPID\""

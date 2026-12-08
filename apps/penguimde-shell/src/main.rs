@@ -142,6 +142,9 @@ struct ShellState {
     wallpaper_base: Arc<system::backdrop::WallpaperBase>,
     wallpaper_handle: iced::widget::image::Handle,
     wallpaper_output: wm::OutputBounds,
+    /// Desktop-only backdrop sampled (cropped) by the dock's GPU blur, so the
+    /// floating pill frosts like the Launchpad without a compositor layer rule.
+    dock_backdrop: Option<penguimde_ui::BackdropFrame>,
     pila_bg_rgb: [u8; 3],
     launchpad_blur_pyramid: ui::launcher::LaunchpadBlurPyramid,
     ws_compact_cooldown_until: Option<Instant>,
@@ -319,6 +322,7 @@ impl ShellState {
         let wallpaper_base = Arc::new(system::backdrop::build_wallpaper_base(wp_source, wm.output));
         let wallpaper_handle = system::backdrop::wallpaper_thumb_handle(&wallpaper_base);
         let wallpaper_output = wm.output;
+        let dock_backdrop = Some(system::backdrop::compose_desktop_backdrop(&wallpaper_base));
         let initial_ram_pct = if hw.ram_total_gb > 0.0 {
             ((hw.ram_used_gb / hw.ram_total_gb) * 100.0).clamp(0.0, 100.0)
         } else {
@@ -373,6 +377,7 @@ impl ShellState {
             wallpaper_base,
             wallpaper_handle,
             wallpaper_output,
+            dock_backdrop,
             pila_bg_rgb,
             launchpad_blur_pyramid,
             ws_compact_cooldown_until: None,
@@ -746,6 +751,9 @@ impl ShellState {
         ));
         self.wallpaper_handle = system::backdrop::wallpaper_thumb_handle(&self.wallpaper_base);
         self.wallpaper_output = self.wm.output;
+        self.dock_backdrop = Some(system::backdrop::compose_desktop_backdrop(
+            &self.wallpaper_base,
+        ));
         self.config = Arc::new(cfg);
         self.tokens = Arc::new(tokens);
         self.top_bar_rev = self.top_bar_rev.wrapping_add(1);
@@ -1145,6 +1153,9 @@ impl ShellState {
                     self.wallpaper_handle = system::backdrop::wallpaper_thumb_handle(&wp);
                     self.wallpaper_base = wp;
                     self.wallpaper_output = self.wm.output;
+                    self.dock_backdrop = Some(system::backdrop::compose_desktop_backdrop(
+                        &self.wallpaper_base,
+                    ));
                     self.dock_rev = self.dock_rev.wrapping_add(1);
                 }
                 if generation == self.launchpad_capture_gen
@@ -1715,6 +1726,15 @@ impl ShellState {
                     .launcher_drag
                     .as_ref()
                     .is_some_and(|drag| drag.is_dragging && drag.over_dock);
+                // The wgpu backdrop-blur shader keeps one uniform/frame cache,
+                // so only one surface may use it per frame. The Launchpad owns
+                // it while open (the dock then sits on top of an already
+                // frosted backdrop); the dock uses it otherwise.
+                let dock_backdrop = if self.overlay_role == Some(SurfaceRole::Launchpad) {
+                    None
+                } else {
+                    self.dock_backdrop.clone()
+                };
                 if self.dock_hovered || dock_animating || drop_hover {
                     ui::dock::view(
                         &self.tokens,
@@ -1728,6 +1748,7 @@ impl ShellState {
                         &self.dock_hover_anims,
                         true,
                         drop_hover,
+                        dock_backdrop.as_ref(),
                     )
                 } else {
                     let tokens = Arc::clone(&self.tokens);
@@ -1750,6 +1771,7 @@ impl ShellState {
                             &[],
                             false,
                             false,
+                            dock_backdrop.as_ref(),
                         )
                     })
                     .into()

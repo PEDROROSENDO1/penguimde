@@ -237,10 +237,10 @@ pub fn dock_surface(_tokens: &ThemeTokens) -> container::Style {
 
 /// macOS 26 "Liquid Glass" dock pill surface.
 ///
-/// The actual backdrop blur comes from the compositor (`ext-background-effect-v1`,
-/// enabled by the `penguimde-dock` layer rule), because a Wayland client cannot
-/// sample the windows behind its own layer surface. This surface only adds the
-/// thin translucent film, the bright hairline and the soft drop shadow.
+/// The actual backdrop frost is the same GPU `backdrop_blur` path used by the
+/// Launchpad: the dock samples a cropped desktop frame behind its pill, so it
+/// does not depend on a compositor layer rule. This surface only adds the thin
+/// translucent film, the bright hairline and the soft drop shadow on top.
 pub fn liquid_glass_surface(_tokens: &ThemeTokens) -> container::Style {
     surface_style(
         Color::from_rgba(20.0 / 255.0, 20.0 / 255.0, 24.0 / 255.0, 0.28),

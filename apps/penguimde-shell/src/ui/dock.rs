@@ -10,11 +10,11 @@ use penguimde_ui::components::{context_menu_item, divider, with_tooltip};
 use penguimde_ui::fonts::bold_font;
 use penguimde_ui::glass::{LiquidGlassStyle, liquid_glass};
 use penguimde_ui::icons::{self, icon};
-use penguimde_ui::motion_box;
 use penguimde_ui::theme::{
     MAC_BLUE_NORMAL, MAC_BORDER_HAIRLINE, MAC_TEXT_DESCRIPTION, MAC_TEXT_MUTED, MAC_TEXT_PRIMARY,
     dock_item_button, liquid_glass_surface, popover_surface,
 };
+use penguimde_ui::{BackdropBlurConfig, BackdropFrame, backdrop_blur, motion_box};
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -29,8 +29,8 @@ pub fn desired_height(config: &PenguinConfig) -> u32 {
 
 /// Exact width of the floating pill's contents (icons, separators, spacing and
 /// the pill's own horizontal padding). The surface is `PILL_SIDE_MARGIN` wider
-/// on each side so the drop shadow has room; the compositor blur region uses
-/// those same margins as insets so it matches the pill exactly.
+/// on each side so the drop shadow has room; the same margin positions the
+/// client-side blur crop so the frost matches the pill exactly.
 fn pill_content_width(config: &PenguinConfig, wm: &WmSnapshot) -> f32 {
     let icon = config.dock.icon_size.clamp(36, 54) as f32;
     let pinned = pinned_count(config);
@@ -134,6 +134,7 @@ pub fn view(
     hover_anims: &[SpringValue],
     show_tooltips: bool,
     drop_hover: bool,
+    backdrop: Option<&BackdropFrame>,
 ) -> Element<'static, Message> {
     let reveal = reveal.clamp(0.0, 1.0);
     if hidden && reveal <= 0.005 {
@@ -322,9 +323,9 @@ pub fn view(
         }
     }
 
-    // The pill is exactly the surface minus the side margins, so the
-    // compositor's rounded blur region (layer rule: blur-insets = [27, 24, 10, 24])
-    // lines up with it pixel-for-pixel.
+    // The pill is exactly the surface minus the side margins, so both the
+    // client-side backdrop crop and the Liquid Glass material line up with it
+    // pixel-for-pixel.
     let pill_width = (desired_width(config, wm) as f32 - PILL_SIDE_MARGIN * 2.0).max(1.0);
     let mut pill_style = liquid_glass_surface(tokens);
     if drop_hover {
@@ -333,11 +334,26 @@ pub fn view(
         pill_style.border.width = 2.0;
     }
 
-    // No client-side blur texture here: the real backdrop blur comes from the
-    // compositor (ext-background-effect-v1 via the `penguimde-dock` layer rule),
-    // which can see the windows/wallpaper behind this layer surface. On top of
-    // it, the Liquid Glass shader paints the dark material: body gradient,
-    // specular band, rim, chromatic fringe and grain.
+    let slide_distance = icon_size + 52.0;
+    let slide_y = ((1.0 - reveal) * slide_distance).round();
+
+    // Same GPU blur path as the Launchpad: sample only the desktop region behind
+    // the floating pill (`crop`) instead of squeezing the whole wallpaper into
+    // it. No compositor layer rule is required, so the frost always shows.
+    let pill_height = icon_size + 35.0;
+    let output_w = wm.output.width.max(1) as f32;
+    let output_h = wm.output.height.max(1) as f32;
+    let pill_left = (output_w - pill_width) * 0.5;
+    let pill_top = output_h - 10.0 - pill_height + slide_y;
+    let pill_crop = [
+        (pill_left / output_w).clamp(0.0, 1.0),
+        (pill_top / output_h).clamp(0.0, 1.0),
+        (pill_width / output_w).clamp(0.0, 1.0),
+        (pill_height / output_h).clamp(0.0, 1.0),
+    ];
+
+    // The glass material paints the dark body, specular band, rim, chromatic
+    // fringe and grain over the fixed backdrop frost below it.
     let glass_content = container(items)
         .width(Length::Fixed(pill_width))
         .align_x(Alignment::Center)
@@ -360,10 +376,24 @@ pub fn view(
 
     let mut pill_stack = stack![glass_content];
     pill_stack = pill_stack.push_under(glass_material);
+    if let Some(frame) = backdrop {
+        let frost = backdrop_blur(
+            frame,
+            BackdropBlurConfig {
+                blur_progress: 1.0,
+                opacity: 1.0,
+                scale: 1.0,
+                scrim_color: Color::from_rgb8(10, 10, 12),
+                scrim_alpha: 0.18,
+                saturation: 1.14,
+                crop: Some(pill_crop),
+                border_radius: [26.0; 4],
+                glass: false,
+            },
+        );
+        pill_stack = pill_stack.push_under(frost);
+    }
     let dock_pill: Element<'static, Message> = pill_stack.into();
-
-    let slide_distance = icon_size + 52.0;
-    let slide_y = ((1.0 - reveal) * slide_distance).round();
     let sliding_pill = motion_box(dock_pill)
         .offset(Vector::new(0.0, slide_y))
         .interactive(reveal > 0.15);

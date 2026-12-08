@@ -306,15 +306,36 @@ Após rodar o `./install.sh`, o arquivo `penguimde.desktop` estará presente em 
 
 ### Opção 3: Usando o `penguimde-greeter` com `greetd`
 
-O PenguinDE inclui uma tela de login nativa (`penguimde-greeter`). Para utilizá-la com o `greetd`:
+O `penguimde-greeter` é um cliente Wayland: ele **não** pode ser executado diretamente pelo greetd em um VT vazio, porque não existe compositor para desenhar a janela. A integração correta usa o `pila` em modo greeter, com uma configuração mínima e sem atalhos/autostart, e o `penguimde-greeter` como único cliente.
 
-Edite `/etc/greetd/config.toml`:
+O instalador dedicado faz isso automaticamente e com backup da configuração atual:
 
-```toml
-[default_session]
-command = "penguimde-greeter"
-user = "greeter"
+```bash
+# 1. Compile e instale os binários do PenguinDE
+cargo build --release
+sudo ./install.sh
+
+# 2. Instale a integração com o greetd
+sudo ./extra/greetd/install-greeter.sh
+
+# 3. Saia da sessão ou reinicie para o greetd carregar a nova tela
 ```
+
+Ele instala:
+
+* `/usr/local/bin/penguimde-greeter-session` — wrapper que inicia o `pila` com o config mínimo do greeter;
+* `/etc/greetd/penguimde-greeter.toml` — compositor do login, com `default-bindings = false`, `autostart = []` e a janela do greeter em tela cheia;
+* `/etc/greetd/config.toml` — aponta o `default_session` para o wrapper acima, com `user = "greeter"`.
+
+O fluxo real é:
+
+1. O greetd inicia `penguimde-greeter-session` como usuário `greeter` no VT 1.
+2. O `pila` inicia com o config mínimo e abre o `penguimde-greeter` em tela cheia.
+3. O greeter autentica via PAM pelo protocolo IPC do greetd (`$GREETD_SOCK`).
+4. Após o sucesso, o greeter envia `start_session`, sai, e o wrapper encerra o compositor do greeter.
+5. O greetd inicia a sessão do usuário autenticado (`penguimde-session` ou `pila`).
+
+Se quiser um comando de sessão diferente, defina `PENGUIMDE_SESSION_CMD` no ambiente do greetd. Por padrão o greeter usa `penguimde-session` quando instalado e cai para `pila` caso contrário.
 
 ---
 

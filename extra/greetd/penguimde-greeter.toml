@@ -1,0 +1,23 @@
+# Minimal rpila configuration used only while the PenguinDE login screen is
+# running. It is launched with an explicit --config by the greetd session
+# wrapper, so it never touches ~/.config/pila/config.toml.
+#
+# No desktop bindings and no autostart tools: the only client is the greeter.
+# Ctrl+Alt+F1..F12 (VT switching) remains available from the compositor.
+
+default-bindings = false
+autostart = []
+
+[cursor]
+size = 24
+shake-to-find = false
+
+# The greeter is the only window: fullscreen, no title bar, no shadow, no
+# open animation. Keep this app-id in sync with the iced window settings.
+[[window-rule]]
+app-id = "penguimde-greeter"
+open-fullscreen = true
+title-bar = false
+corner-radius = 0
+shadow = false
+animations = false

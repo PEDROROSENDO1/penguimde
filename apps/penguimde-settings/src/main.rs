@@ -1,9 +1,12 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod keyboard;
+
 use iced::font::Weight;
-use iced::widget::{Space, button, column, container, row, scrollable, slider, text};
+use iced::widget::{Space, button, column, container, row, scrollable, slider, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Theme};
+use keyboard::{KeyboardConfig, LayoutPreset, PRESETS};
 use penguimde_core::config::PenguinConfig;
 use penguimde_core::ipc::{IpcCommand, send_command};
 use penguimde_core::theme::{FontPreset, ThemeTokens};
@@ -15,13 +18,14 @@ use penguimde_ui::fonts::{BUNDLED_FONTS, bold_font, font_for, ui_font};
 use penguimde_ui::icons::{self, icon};
 use penguimde_ui::theme::{
     MAC_BLUE_NORMAL, MAC_BORDER_HAIRLINE, MAC_BORDER_HOVER, MAC_SURFACE_CARD, MAC_SURFACE_HOVER,
-    MAC_TEXT_MUTED, MAC_TEXT_PRIMARY, MAC_TEXT_SECONDARY, rgba, styled_slider, to_iced_theme,
-    window_surface,
+    MAC_TEXT_MUTED, MAC_TEXT_PRIMARY, MAC_TEXT_SECONDARY, rgba, styled_input, styled_slider,
+    to_iced_theme, window_surface,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Appearance,
+    Keyboard,
     TopBarAndDock,
     About,
 }
@@ -36,6 +40,14 @@ enum Message {
     SetTopBarHeight(u32),
     ToggleClockSeconds,
     SetDockIconSize(u32),
+    ApplyKeyboardPreset(usize),
+    SetKeyboardLayout(String),
+    SetKeyboardVariant(String),
+    SetKeyboardModel(String),
+    SetKeyboardRepeatDelay(f32),
+    SetKeyboardRepeatRate(f32),
+    ToggleKeyboardNumlock,
+    ApplyKeyboard,
     SaveAndApply,
     RequestResetConfirm,
     CancelResetConfirm,
@@ -46,6 +58,7 @@ struct SettingsApp {
     tab: Tab,
     tokens: ThemeTokens,
     config: PenguinConfig,
+    keyboard: KeyboardConfig,
     cached_theme: Theme,
     status: String,
     confirm_reset: bool,
@@ -55,14 +68,36 @@ impl SettingsApp {
     fn boot() -> Self {
         let tokens = ThemeTokens::load();
         let config = PenguinConfig::load();
+        let keyboard = KeyboardConfig::load();
         let cached_theme = to_iced_theme(&tokens);
         Self {
             tab: Tab::Appearance,
             tokens,
             config,
+            keyboard,
             cached_theme,
             status: "Pronto. Todas as alterações aplicam ao vivo no Shell.".to_string(),
             confirm_reset: false,
+        }
+    }
+
+    fn apply_keyboard(&mut self) {
+        match self.keyboard.save() {
+            Ok(()) => {
+                let keymap = if self.keyboard.layout.is_empty() {
+                    "padrão do sistema".to_string()
+                } else if self.keyboard.variant.is_empty() {
+                    self.keyboard.layout.clone()
+                } else {
+                    format!("{} / {}", self.keyboard.layout, self.keyboard.variant)
+                };
+                self.status = format!(
+                    "Teclado aplicado ao vivo no rpila: {keymap} (layout, variante, modelo, repetição)."
+                );
+            }
+            Err(err) => {
+                self.status = format!("Erro ao salvar o teclado: {err}");
+            }
         }
     }
 
@@ -106,6 +141,33 @@ impl SettingsApp {
             Message::SetDockIconSize(sz) => {
                 self.config.dock.icon_size = sz;
             }
+            Message::ApplyKeyboardPreset(index) => {
+                if let Some(preset) = PRESETS.get(index) {
+                    self.keyboard.layout = preset.layout.to_string();
+                    self.keyboard.variant = preset.variant.to_string();
+                    self.keyboard.model = preset.model.to_string();
+                    self.apply_keyboard();
+                }
+            }
+            Message::SetKeyboardLayout(value) => {
+                self.keyboard.layout = value.trim().to_string();
+            }
+            Message::SetKeyboardVariant(value) => {
+                self.keyboard.variant = value.trim().to_string();
+            }
+            Message::SetKeyboardModel(value) => {
+                self.keyboard.model = value.trim().to_string();
+            }
+            Message::SetKeyboardRepeatDelay(value) => {
+                self.keyboard.repeat_delay = value.round() as i32;
+            }
+            Message::SetKeyboardRepeatRate(value) => {
+                self.keyboard.repeat_rate = value.round() as i32;
+            }
+            Message::ToggleKeyboardNumlock => {
+                self.keyboard.numlock = !self.keyboard.numlock;
+            }
+            Message::ApplyKeyboard => self.apply_keyboard(),
             Message::SaveAndApply => {
                 let res1 = self.tokens.save();
                 let res2 = self.config.save();
@@ -164,6 +226,12 @@ impl SettingsApp {
                 ),
                 nav_item(
                     tokens,
+                    "Teclado & Layout",
+                    self.tab == Tab::Keyboard,
+                    Message::SelectTab(Tab::Keyboard),
+                ),
+                nav_item(
+                    tokens,
                     "Barra & Dock",
                     self.tab == Tab::TopBarAndDock,
                     Message::SelectTab(Tab::TopBarAndDock),
@@ -187,6 +255,7 @@ impl SettingsApp {
 
         let tab_content: Element<'_, Message> = match self.tab {
             Tab::Appearance => self.view_appearance(),
+            Tab::Keyboard => self.view_keyboard(),
             Tab::TopBarAndDock => self.view_bar_and_dock(),
             Tab::About => self.view_about(),
         };
@@ -492,6 +561,173 @@ impl SettingsApp {
         .into()
     }
 
+    fn view_keyboard(&self) -> Element<'_, Message> {
+        let tokens = &self.tokens;
+        let keymap = if self.keyboard.layout.is_empty() {
+            "Padrão do sistema".to_string()
+        } else if self.keyboard.variant.is_empty() {
+            self.keyboard.layout.clone()
+        } else {
+            format!("{} / {}", self.keyboard.layout, self.keyboard.variant)
+        };
+
+        let mut preset_grid = column![].spacing(8);
+        for (row_index, chunk) in PRESETS.chunks(3).enumerate() {
+            let mut line = row![].spacing(8).width(Length::Fill);
+            for (column, preset) in chunk.iter().enumerate() {
+                let index = row_index * 3 + column;
+                let active = preset.layout == self.keyboard.layout
+                    && preset.variant == self.keyboard.variant;
+                line = line.push(keyboard_preset(tokens, preset, active, index));
+            }
+            for _ in chunk.len()..3 {
+                line = line.push(Space::new().width(Length::FillPortion(1)));
+            }
+            preset_grid = preset_grid.push(line);
+        }
+
+        column![
+            section_header(
+                tokens,
+                "Teclado & Layout",
+                "Escolha o layout XKB do rpila; as alterações são aplicadas ao vivo, sem reiniciar a sessão",
+            ),
+            glass_card(
+                tokens,
+                column![
+                    row![
+                        row![
+                            icon(icons::keyboard(), 16.0),
+                            text("Layout ativo")
+                                .size(13.5)
+                                .font(bold_font(tokens))
+                                .color(MAC_TEXT_PRIMARY),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        Space::new().width(Length::Fill),
+                        pill_badge(tokens, keymap),
+                    ]
+                    .align_y(Alignment::Center),
+                    text("ABNT2 é o padrão brasileiro completo (layout br, variante abnt2, modelo abnt2).")
+                        .size(12.0)
+                        .font(ui_font(tokens))
+                        .color(MAC_TEXT_MUTED),
+                    preset_grid,
+                ]
+                .spacing(10),
+            ),
+            glass_card(
+                tokens,
+                column![
+                    text("Personalizar keymap")
+                        .size(13.5)
+                        .font(bold_font(tokens))
+                        .color(MAC_TEXT_PRIMARY),
+                    text("Valores XKB avançados. Deixe a variante vazia para usar o layout padrão; o modelo pode ficar vazio.")
+                        .size(12.0)
+                        .font(ui_font(tokens))
+                        .color(MAC_TEXT_MUTED),
+                    row![
+                        keyboard_field(
+                            tokens,
+                            "Layout",
+                            "br",
+                            &self.keyboard.layout,
+                            Message::SetKeyboardLayout,
+                        ),
+                        keyboard_field(
+                            tokens,
+                            "Variante",
+                            "abnt2",
+                            &self.keyboard.variant,
+                            Message::SetKeyboardVariant,
+                        ),
+                        keyboard_field(
+                            tokens,
+                            "Modelo",
+                            "abnt2",
+                            &self.keyboard.model,
+                            Message::SetKeyboardModel,
+                        ),
+                    ]
+                    .spacing(10)
+                    .width(Length::Fill),
+                ]
+                .spacing(10),
+            ),
+            glass_card(
+                tokens,
+                column![
+                    slider_block(
+                        tokens,
+                        "Atraso da Repetição de Teclas",
+                        format!("{} ms", self.keyboard.repeat_delay.clamp(150, 800)),
+                        slider(
+                            150.0..=800.0,
+                            self.keyboard.repeat_delay.clamp(150, 800) as f32,
+                            Message::SetKeyboardRepeatDelay,
+                        )
+                        .style(move |_, status| styled_slider(tokens, status)),
+                    ),
+                    slider_block(
+                        tokens,
+                        "Velocidade da Repetição de Teclas",
+                        format!("{} teclas/s", self.keyboard.repeat_rate.clamp(5, 60)),
+                        slider(
+                            5.0..=60.0,
+                            self.keyboard.repeat_rate.clamp(5, 60) as f32,
+                            Message::SetKeyboardRepeatRate,
+                        )
+                        .style(move |_, status| styled_slider(tokens, status)),
+                    ),
+                    row![
+                        column![
+                            text("Num Lock ao iniciar")
+                                .size(13.0)
+                                .font(bold_font(tokens))
+                                .color(MAC_TEXT_PRIMARY),
+                            text("Ativa o Num Lock ao carregar o keymap e a cada recarga")
+                                .size(11.5)
+                                .font(ui_font(tokens))
+                                .color(MAC_TEXT_MUTED),
+                        ]
+                        .spacing(2),
+                        Space::new().width(Length::Fill),
+                        secondary_button(
+                            tokens,
+                            if self.keyboard.numlock { "Ativado" } else { "Desativado" },
+                            Message::ToggleKeyboardNumlock,
+                        ),
+                    ]
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(12),
+            ),
+            glass_card(
+                tokens,
+                column![
+                    text("Aplicar configuração")
+                        .size(13.5)
+                        .font(bold_font(tokens))
+                        .color(MAC_TEXT_PRIMARY),
+                    text("Grava em ~/.config/pila/config.toml. O rpila observa o arquivo e recarrega o teclado automaticamente.")
+                        .size(12.0)
+                        .font(ui_font(tokens))
+                        .color(MAC_TEXT_MUTED),
+                    row![
+                        Space::new().width(Length::Fill),
+                        accent_button(tokens, "Aplicar teclado agora", Message::ApplyKeyboard),
+                    ]
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(10),
+            ),
+        ]
+        .spacing(14)
+        .into()
+    }
+
     fn view_bar_and_dock(&self) -> Element<'_, Message> {
         let tokens = &self.tokens;
 
@@ -627,6 +863,79 @@ fn slider_block<'a>(
         slider_el.into(),
     ]
     .spacing(10)
+    .into()
+}
+
+fn keyboard_preset<'a>(
+    tokens: &'a ThemeTokens,
+    preset: &'a LayoutPreset,
+    active: bool,
+    index: usize,
+) -> Element<'a, Message> {
+    button(
+        column![
+            text(preset.label)
+                .size(12.5)
+                .font(bold_font(tokens))
+                .color(MAC_TEXT_PRIMARY),
+            text(preset.description)
+                .size(10.5)
+                .font(ui_font(tokens))
+                .color(MAC_TEXT_MUTED),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+    )
+    .padding([8, 10])
+    .width(Length::FillPortion(1))
+    .on_press(Message::ApplyKeyboardPreset(index))
+    .style(move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered);
+        button::Style {
+            background: Some(Background::Color(if active || hovered {
+                MAC_SURFACE_HOVER
+            } else {
+                MAC_SURFACE_CARD
+            })),
+            border: Border {
+                color: if active {
+                    MAC_BLUE_NORMAL
+                } else if hovered {
+                    MAC_BORDER_HOVER
+                } else {
+                    MAC_BORDER_HAIRLINE
+                },
+                width: if active { 1.5 } else { 1.0 },
+                radius: 10.0.into(),
+            },
+            ..Default::default()
+        }
+    })
+    .into()
+}
+
+fn keyboard_field<'a>(
+    tokens: &'a ThemeTokens,
+    label: &'a str,
+    placeholder: &'a str,
+    value: &'a str,
+    on_input: impl Fn(String) -> Message + 'a,
+) -> Element<'a, Message> {
+    column![
+        text(label)
+            .size(12.0)
+            .font(bold_font(tokens))
+            .color(MAC_TEXT_SECONDARY),
+        text_input(placeholder, value)
+            .on_input(on_input)
+            .on_submit(Message::ApplyKeyboard)
+            .padding([7, 10])
+            .size(12.5)
+            .font(ui_font(tokens))
+            .style(move |_, status| styled_input(tokens, status)),
+    ]
+    .spacing(5)
+    .width(Length::FillPortion(1))
     .into()
 }
 

@@ -121,6 +121,13 @@ pub fn wallpaper_thumb_handle(wallpaper: &WallpaperBase) -> iced::widget::image:
     iced::widget::image::Handle::from_rgba(w, h, wallpaper.rgba.clone())
 }
 
+/// Composes ONLY the cached wallpaper into a [`BackdropFrame`] for a surface
+/// that sits over the desktop, such as the floating dock pill. The dock samples
+/// a cropped region of this frame with the same GPU blur used by the Launchpad.
+pub fn compose_desktop_backdrop(wallpaper: &WallpaperBase) -> BackdropFrame {
+    compose_launchpad_backdrop(wallpaper, None)
+}
+
 /// Composes ONLY the cached wallpaper and the live `top_bar` screenshot into a
 /// [`BackdropFrame`], completely ignoring all open application windows.
 pub fn compose_launchpad_backdrop(

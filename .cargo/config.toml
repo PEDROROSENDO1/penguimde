@@ -1,6 +1,17 @@
+# Flags applied to every PenguinDE app (shell, settings, files, greeter).
+#
+# target-cpu=native lets LLVM use the host CPU's full instruction set (better
+# performance and fewer instructions); the binaries are therefore tuned to the
+# machine they are built on, not portable across different CPUs.
+#
+# The linker flags remove unused shared-library dependencies and dead sections,
+# ask GNU ld to optimise its own symbol/relocation work, and omit the build-id
+# note (never used by these binaries), shaving bytes and startup work.
 [build]
 rustflags = [
     "-C", "target-cpu=native",
     "-C", "link-arg=-Wl,--as-needed",
     "-C", "link-arg=-Wl,--gc-sections",
+    "-C", "link-arg=-Wl,-O2",
+    "-C", "link-arg=-Wl,--build-id=none",
 ]
