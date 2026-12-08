@@ -12,7 +12,7 @@ use penguimde_ui::fonts::{bold_font, ui_font};
 use penguimde_ui::icons::{self, icon};
 use penguimde_ui::theme::{
     MAC_BLACK, MAC_GREEN_NORMAL, MAC_SURFACE_ACTIVE, MAC_SURFACE_HOVER, MAC_TEXT_MUTED,
-    MAC_TEXT_PRIMARY, MAC_TEXT_SECONDARY, menu_item_button, top_bar_surface,
+    MAC_TEXT_PRIMARY, MAC_TEXT_SECONDARY, menu_item_button, rgb, top_bar_surface,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,11 +185,7 @@ pub fn view(
     }
 
     if let Some(bat) = hw.battery_pct {
-        let (bat_ic, text_color) = if hw.battery_charging {
-            (icons::battery_charging_green(), MAC_GREEN_NORMAL)
-        } else {
-            (icons::battery(), MAC_TEXT_PRIMARY)
-        };
+        let (bat_ic, text_color) = battery_visual(hw);
         right = right.push(bar_element_pill(
             row![
                 icon(bat_ic, 14.0),
@@ -659,30 +655,52 @@ fn stat_row<'a>(
     .into()
 }
 
+fn battery_visual(hw: &HardwareStatus) -> (&'static iced::widget::svg::Handle, Color) {
+    let pct = hw.battery_pct.unwrap_or(100);
+    let ac_online = hw.battery_info.as_ref().is_some_and(|i| i.ac_online);
+    if hw.battery_charging {
+        (icons::battery_charging_green(), MAC_GREEN_NORMAL)
+    } else if ac_online {
+        (icons::battery_plugged_green(), MAC_GREEN_NORMAL)
+    } else if pct <= 15 {
+        (icons::battery_critical_red(), rgb([255, 69, 58]))
+    } else if pct <= 35 {
+        (icons::battery_low(), MAC_TEXT_PRIMARY)
+    } else if pct <= 70 {
+        (icons::battery_medium(), MAC_TEXT_PRIMARY)
+    } else if pct <= 90 {
+        (icons::battery_high(), MAC_TEXT_PRIMARY)
+    } else {
+        (icons::battery_full(), MAC_TEXT_PRIMARY)
+    }
+}
+
 fn battery_popup<'a>(tokens: &'a ThemeTokens, hw: &'a HardwareStatus) -> Element<'a, Message> {
     let pct = hw.battery_pct.unwrap_or(100);
     let info = hw.battery_info.as_ref();
 
     let charging = hw.battery_charging;
-    let (bat_ic, header_txt, badge_txt) = if charging {
-        (
-            icons::battery_charging_green(),
-            "Bateria & Energia (Carregando)",
-            format!("⚡ {pct}%"),
-        )
+    let ac_online = info.is_some_and(|i| i.ac_online);
+    let (bat_ic, status_color) = battery_visual(hw);
+    let (header_txt, badge_txt) = if charging {
+        ("Bateria & Energia (Carregando)", format!("⚡ {pct}%"))
+    } else if ac_online {
+        ("Bateria & Energia (Na tomada)", format!("⚡ {pct}%"))
     } else {
-        (icons::battery(), "Bateria & Energia", format!("{pct}%"))
+        ("Bateria & Energia", format!("{pct}%"))
     };
 
     let state_txt = info.map(|i| i.status.as_str()).unwrap_or(if charging {
         "Conectado à tomada — Carregando"
+    } else if ac_online {
+        "Conectado à tomada"
     } else {
         "Alimentado pela bateria"
     });
 
     let time_txt = info
         .and_then(|i| i.time_remaining.as_deref())
-        .unwrap_or(if charging {
+        .unwrap_or(if charging || ac_online {
             "Conectado à fonte de energia"
         } else {
             "Calculando estimativa..."
@@ -696,11 +714,7 @@ fn battery_popup<'a>(tokens: &'a ThemeTokens, hw: &'a HardwareStatus) -> Element
                 text(state_txt)
                     .size(13.0)
                     .font(bold_font(tokens))
-                    .color(if charging {
-                        MAC_GREEN_NORMAL
-                    } else {
-                        MAC_TEXT_PRIMARY
-                    }),
+                    .color(status_color),
                 Space::new().width(Length::Fill),
                 text(time_txt)
                     .size(11.5)

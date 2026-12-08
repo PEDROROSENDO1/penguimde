@@ -110,6 +110,8 @@ pub enum Message {
     HwUpdated(crate::system::hardware::HardwareStatus),
     TickClock,
     TickHardware,
+    TickApps,
+    AppsChecked(Option<std::sync::Arc<crate::system::apps::AppIndexer>>),
     FrameTick {
         window: iced_layershell::reexport::IcedId,
         at: std::time::Instant,
