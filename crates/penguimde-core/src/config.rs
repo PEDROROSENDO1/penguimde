@@ -27,6 +27,7 @@ pub struct DockConfig {
     pub icon_size: u32,
     pub auto_hide: bool,
     pub pinned_apps: Vec<String>,
+    pub pinned_desktop_apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +136,7 @@ impl Default for DockConfig {
                 "penguimde-files".to_string(),
                 "penguimde-settings".to_string(),
             ],
+            pinned_desktop_apps: vec![],
         }
     }
 }

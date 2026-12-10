@@ -102,7 +102,7 @@ pub struct TypographyTokens {
 
 impl Default for ThemeTokens {
     fn default() -> Self {
-        Self::preset_sequoia_monochrome()
+        Self::preset_files_slate()
     }
 }
 
@@ -185,6 +185,51 @@ impl ThemeTokens {
         }
     }
 
+    /// PenguinDE Files Slate theme — flat dark surfaces, cyan accent, tighter radii.
+    pub fn preset_files_slate() -> Self {
+        Self {
+            name: "PenguinDE Files Slate".to_string(),
+            accent_rgb: [74, 158, 255],
+            text_rgb: [230, 234, 242],
+            text_secondary_rgb: [179, 189, 205],
+            text_muted_rgb: [76, 87, 99],
+            surfaces: SurfaceTokens {
+                window_bg_rgba: [22, 25, 26, 255],
+                panel_bg_rgba: [22, 24, 29, 235],
+                card_bg_rgba: [30, 32, 40, 255],
+                elevated_bg_rgba: [47, 52, 64, 255],
+                active_bg_rgba: [58, 58, 60, 255],
+                border_rgba: [46, 51, 61, 26],
+                border_hover_rgba: [46, 51, 61, 46],
+                hover_rgba: [40, 44, 52, 255],
+                danger_rgb: [58, 58, 60],
+                success_rgb: [71, 125, 103],
+                warning_rgb: [151, 121, 61],
+            },
+            radii: RadiusTokens {
+                window: 6.0,
+                panel: 6.0,
+                card: 6.0,
+                button: 6.0,
+                pill: 999.0,
+            },
+            spacing: SpacingTokens {
+                xs: 4.0,
+                sm: 8.0,
+                md: 14.0,
+                lg: 18.0,
+                xl: 24.0,
+            },
+            typography: TypographyTokens {
+                font: FontPreset::Inter,
+                size_sm: 12.0,
+                size_md: 13.0,
+                size_lg: 15.5,
+                size_title: 20.0,
+            },
+        }
+    }
+
     pub fn preset_sonoma_pitch() -> Self {
         Self {
             name: "macOS Pitch Black".to_string(),
@@ -231,7 +276,7 @@ impl ThemeTokens {
 
     pub fn presets() -> [Self; 3] {
         [
-            Self::preset_sequoia_monochrome(),
+            Self::preset_files_slate(),
             Self::preset_sonoma_pitch(),
             Self::preset_graphite_studio(),
         ]

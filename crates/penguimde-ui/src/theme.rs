@@ -87,17 +87,17 @@ pub fn with_alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
 }
 
-/// Converts PenguinDE `ThemeTokens` into an `iced::Theme` sharing the strict monochrome + macOS blue palette.
+/// Converts PenguinDE `ThemeTokens` into an `iced::Theme`.
 pub fn to_iced_theme(tokens: &ThemeTokens) -> Theme {
     Theme::custom(
         tokens.name.clone(),
         Palette {
-            background: MAC_BG_ULTRA_DARK,
-            text: MAC_TEXT_PRIMARY,
-            primary: MAC_BLUE_NORMAL,
-            success: MAC_TEXT_SECONDARY,
-            warning: MAC_TEXT_DESCRIPTION,
-            danger: MAC_SURFACE_ACTIVE,
+            background: Color::from_rgb8(tokens.surfaces.window_bg_rgba[0], tokens.surfaces.window_bg_rgba[1], tokens.surfaces.window_bg_rgba[2]),
+            text: Color::from_rgb8(tokens.text_rgb[0], tokens.text_rgb[1], tokens.text_rgb[2]),
+            primary: Color::from_rgb8(tokens.accent_rgb[0], tokens.accent_rgb[1], tokens.accent_rgb[2]),
+            success: Color::from_rgb8(tokens.surfaces.success_rgb[0], tokens.surfaces.success_rgb[1], tokens.surfaces.success_rgb[2]),
+            warning: Color::from_rgb8(tokens.surfaces.warning_rgb[0], tokens.surfaces.warning_rgb[1], tokens.surfaces.warning_rgb[2]),
+            danger: Color::from_rgb8(tokens.surfaces.danger_rgb[0], tokens.surfaces.danger_rgb[1], tokens.surfaces.danger_rgb[2]),
         },
     )
 }

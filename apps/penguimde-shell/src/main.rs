@@ -1733,6 +1733,7 @@ impl ShellState {
         if self.closing_surfaces.contains(&window) {
             return iced::widget::Space::new().into();
         }
+// Get the regular role
         let role = self
             .surfaces
             .get(&window)
@@ -1827,6 +1828,7 @@ impl ShellState {
                     ui::dock::context_menu_view(
                         &self.tokens,
                         target,
+                        &self.config,
                         self.dock_width,
                         self.config.dock.icon_size,
                         self.overlay_anim.eased(),

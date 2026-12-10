@@ -818,7 +818,19 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
     if let Some(target) = ctx_menu {
         // Context menu accurately anchored to the clicked tile and spring-animated
         let ctx_p = (ctx_anim.clamp(0.0, 1.0) * content_alpha).clamp(0.0, 1.0);
-        let is_pinned = dock_contains(config, &target.app_id);
+        let is_pinned_dock = dock_contains(config, &target.app_id);
+
+        // Helper to check if app is pinned to desktop
+        let is_pinned_desktop = |app_id: &str| {
+            let key = app_id.trim().trim_end_matches(".desktop").to_string();
+            let same_key = |p: &str| {
+                p.trim()
+                    .trim_end_matches(".desktop")
+                    .eq_ignore_ascii_case(&key)
+            };
+            config.dock.pinned_desktop_apps.iter().any(|p| same_key(p.as_str()))
+        };
+        let is_pinned_desktop_app = is_pinned_desktop(&target.app_id);
 
         let mut menu_rows = column![
             container(
@@ -839,13 +851,31 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
         .spacing(3)
         .width(Length::Fill);
 
-        if is_pinned {
+        // Desktop pinning options
+        menu_rows = menu_rows.push(context_menu_item(
+            tokens,
+            if is_pinned_desktop_app {
+                "Remover da Área de Trabalho"
+            } else {
+                "Adicionar na Área de Trabalho"
+            },
+            false,
+            if is_pinned_desktop_app {
+                Message::UnpinAppFromDesktop(())
+            } else {
+                Message::PinAppToDesktop(())
+            },
+        ));
+
+        // Dock pinning options (existing)
+        if is_pinned_dock {
             menu_rows = menu_rows.push(context_menu_item(
                 tokens,
                 "Remover da Dock",
                 true,
                 Message::UnpinApp(target.app_id.clone()),
             ));
+            menu_rows = menu_rows.push(divider());
         } else {
             menu_rows = menu_rows.push(context_menu_item(
                 tokens,
@@ -853,7 +883,16 @@ pub fn view<'a>(props: LauncherViewProps<'a>) -> Element<'a, Message> {
                 false,
                 Message::PinApp(target.app_id.clone()),
             ));
+            menu_rows = menu_rows.push(divider());
         }
+
+        // Lixeira option
+        menu_rows = menu_rows.push(context_menu_item(
+            tokens,
+            "Lixeira",
+            true,
+            Message::MoveToTrash(()),
+        ));
 
         let menu_w = 225.0;
         let menu_card = motion_box(

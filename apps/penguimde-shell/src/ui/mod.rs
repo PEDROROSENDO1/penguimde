@@ -152,6 +152,9 @@ pub enum Message {
     CloseLauncherContextMenu,
     PinApp(String),
     UnpinApp(String),
+    PinAppToDesktop(()),
+    UnpinAppFromDesktop(()),
+    MoveToTrash(()),
 
     ToggleLaunchpad,
     WindowOpened(iced_layershell::reexport::IcedId),

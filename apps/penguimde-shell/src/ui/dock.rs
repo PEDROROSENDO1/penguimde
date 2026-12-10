@@ -582,6 +582,7 @@ fn dock_tile_button(
 pub fn context_menu_view<'a>(
     tokens: &'a ThemeTokens,
     target: &'a DockContextTarget,
+    config: &'a PenguinConfig,
     surface_width: u32,
     icon_size: u32,
     anim_progress: f32,
@@ -642,21 +643,64 @@ pub fn context_menu_view<'a>(
             ));
         }
         rows = rows.push(divider());
+        // Desktop pinning / trash options
+        // Helper to check if app is pinned to desktop
+        let is_pinned_desktop = |app_id: &String| {
+            let key = app_id.trim().trim_end_matches(".desktop").to_string();
+            let same_key = |p: &str| {
+                p.trim()
+                    .trim_end_matches(".desktop")
+                    .eq_ignore_ascii_case(&key)
+            };
+            config.dock.pinned_desktop_apps.iter().any(|p| same_key(p.as_str()))
+        };
+
+        // Show desktop pin/unpin option based on current state
+        let desktop_label = if is_pinned_desktop(&target.app_id) {
+            "Remover da Área de Trabalho"
+        } else {
+            "Fixar na Área de Trabalho"
+        };
+        let desktop_msg = if is_pinned_desktop(&target.app_id) {
+            Message::UnpinAppFromDesktop(())
+        } else {
+            Message::PinAppToDesktop(())
+        };
+
+        // Keep existing dock pin options based on whether app is pinned to dock
         if target.pinned_index.is_some() {
+            // App is pinned to dock
             rows = rows.push(context_menu_item(
                 tokens,
                 "Remover da Dock",
                 true,
                 Message::UnpinApp(target.app_id.clone()),
             ));
+            rows = rows.push(divider());
         } else {
+            // App is not pinned to dock
             rows = rows.push(context_menu_item(
                 tokens,
                 "Adicionar à Dock",
                 false,
                 Message::PinApp(target.app_id.clone()),
             ));
+            rows = rows.push(divider());
         }
+
+        rows = rows.push(context_menu_item(
+            tokens,
+            desktop_label,
+            false,
+            desktop_msg,
+        ));
+        rows = rows.push(divider());
+        rows = rows.push(context_menu_item(
+            tokens,
+            "Lixeira",
+            true,
+            Message::MoveToTrash(()),
+        ));
     }
 
     let menu_panel = container(rows)
